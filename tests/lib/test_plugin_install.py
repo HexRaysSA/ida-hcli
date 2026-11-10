@@ -321,7 +321,7 @@ def test_plugin_python_dependencies_rejects_externally_managed_python_without_ru
     def _must_not_run_pip(*args, **kwargs):
         raise AssertionError("pip should never be invoked once PEP 668 is detected")
 
-    monkeypatch.setattr("hcli.lib.ida.plugin.install.resolve_current_python", lambda: resolved)
+    monkeypatch.setattr("hcli.lib.ida.plugin.install.resolve_current_python", lambda **_: resolved)
     monkeypatch.setattr("hcli.lib.ida.plugin.install.has_pip", _must_not_run_pip)
     monkeypatch.setattr("hcli.lib.ida.plugin.install.verify_pip_can_install_packages", _must_not_run_pip)
     monkeypatch.setattr("hcli.lib.ida.plugin.install.pip_install_packages", _must_not_run_pip)

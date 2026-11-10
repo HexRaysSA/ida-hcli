@@ -567,7 +567,7 @@ def resolve_python_for_dependencies(python_dependencies: list[str], *, check_env
         DependencyInstallationError: when the environment check finds errors.
         PipNotAvailableError: when pip is missing and the environment check was skipped.
     """
-    resolved = resolve_current_python()
+    resolved = resolve_current_python(use_configuration=True)
     if check_environment:
         try:
             validate_python_environment(resolved)
