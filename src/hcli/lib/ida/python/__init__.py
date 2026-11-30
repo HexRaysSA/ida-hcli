@@ -271,6 +271,11 @@ def is_externally_managed(resolved: ResolvedPython) -> bool:
     return get_venv_root_from_python(str(resolved.exe)) is None
 
 
+# How an idapythonrc.py puts IDAPython in a virtualenv: the activate_this
+# recipe, or site.addsitedir() plus a sys.prefix assignment.
+_VENV_RC_MARKERS = ("sys.prefix", "addsitedir", "activate_this", "VIRTUAL_ENV")
+
+
 def _may_run_in_virtualenv() -> bool:
     """Could IDAPython end up in a virtualenv that IDA's configuration does not name?
 
@@ -278,14 +283,21 @@ def _may_run_in_virtualenv() -> bool:
     venv from $PATH at startup. Neither is visible in the registry, so when
     either is possible the interpreter has to be probed through idat.
 
-    Any idapythonrc.py counts: what it does cannot be read off its source, an
-    eval of an encoded string reaches the environment just as well.
+    The rc file is matched on the calls that move the interpreter. Only running
+    it would settle the question, and that is the probe this avoids, so an rc
+    file that reaches the environment some other way gets the warning below.
     """
     from hcli.lib.ida import get_ida_user_dir
 
     try:
-        if (get_ida_user_dir() / "idapythonrc.py").is_file():
-            return True
+        rc = get_ida_user_dir() / "idapythonrc.py"
+        if rc.is_file():
+            if any(marker in rc.read_text(errors="replace") for marker in _VENV_RC_MARKERS):
+                return True
+            stderr_console.print(
+                f"[yellow]warning[/yellow]: {rc} does not look like it selects a virtualenv,"
+                " so IDA's configured Python is used. Set $IDAPYTHON_VENV_EXECUTABLE if it does."
+            )
     except (ValueError, OSError):
         return True
 

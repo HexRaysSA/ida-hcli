@@ -138,11 +138,19 @@ def test_find_python_executable_without_a_stdlib_around_the_library(tmp_path, mo
         idapro.find_python_executable()
 
 
-def test_any_rc_file_forces_the_probe(tmp_path, monkeypatch):
-    """What an idapythonrc.py does cannot be read off its source."""
+def test_rc_file_that_only_binds_keys_keeps_the_fast_path(tmp_path, monkeypatch):
     monkeypatch.setenv("HCLI_IDAUSR", str(tmp_path))
     monkeypatch.setenv("PATH", str(tmp_path / "nowhere"))
     (tmp_path / "idapythonrc.py").write_text("import ida_kernwin\n", encoding="utf-8")
+
+    assert not _may_run_in_virtualenv()
+
+
+@pytest.mark.parametrize("line", ["sys.prefix = venv", "site.addsitedir(x)", "exec(activate_this)"])
+def test_rc_file_that_moves_the_interpreter_forces_the_probe(tmp_path, monkeypatch, line):
+    monkeypatch.setenv("HCLI_IDAUSR", str(tmp_path))
+    monkeypatch.setenv("PATH", str(tmp_path / "nowhere"))
+    (tmp_path / "idapythonrc.py").write_text(line + "\n", encoding="utf-8")
 
     assert _may_run_in_virtualenv()
 
