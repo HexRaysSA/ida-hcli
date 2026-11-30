@@ -283,21 +283,20 @@ def _may_run_in_virtualenv() -> bool:
     venv from $PATH at startup. Neither is visible in the registry, so when
     either is possible the interpreter has to be probed through idat.
 
-    The rc file is matched on the calls that move the interpreter. Only running
-    it would settle the question, and that is the probe this avoids, so an rc
-    file that reaches the environment some other way gets the warning below.
+    The rc file is matched on the calls that move the interpreter; only running
+    it would settle the question, and that is the probe this avoids. Selecting
+    a virtualenv there is deprecated, so a match also warns.
     """
     from hcli.lib.ida import get_ida_user_dir
 
     try:
         rc = get_ida_user_dir() / "idapythonrc.py"
-        if rc.is_file():
-            if any(marker in rc.read_text(errors="replace") for marker in _VENV_RC_MARKERS):
-                return True
+        if rc.is_file() and any(marker in rc.read_text(errors="replace") for marker in _VENV_RC_MARKERS):
             stderr_console.print(
-                f"[yellow]warning[/yellow]: {rc} does not look like it selects a virtualenv,"
-                " so IDA's configured Python is used. Set $IDAPYTHON_VENV_EXECUTABLE if it does."
+                f"[yellow]warning[/yellow]: {rc} selects a virtualenv, which is deprecated and"
+                " makes hcli run idat to find it. Set $IDAPYTHON_VENV_EXECUTABLE to it instead."
             )
+            return True
     except (ValueError, OSError):
         return True
 
