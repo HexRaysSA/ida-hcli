@@ -1702,7 +1702,7 @@ def validate_metadata_in_plugin_archive(zip_data: bytes, metadata_path: Path, me
                     if not does_plugin_path_exist_in_plugin_archive(
                         zip_data, plugin_root, metadata.plugin.entry_point + ext
                     ):
-                        raise ValueError("missing native entry point: %s", metadata.plugin.entry_point + ext)
+                        raise ValueError(f"missing native entry point: {metadata.plugin.entry_point + ext}")
 
         else:
             if (
@@ -1710,7 +1710,7 @@ def validate_metadata_in_plugin_archive(zip_data: bytes, metadata_path: Path, me
                 or len(set(metadata.plugin.platforms)) == 1
             ):
                 if not does_plugin_path_exist_in_plugin_archive(zip_data, plugin_root, metadata.plugin.entry_point):
-                    raise ValueError("missing native entry point: %s", metadata.plugin.entry_point)
+                    raise ValueError(f"missing native entry point: {metadata.plugin.entry_point}")
             else:
                 raise ValueError("plugin declares multiple platforms for single native entry point")
 
