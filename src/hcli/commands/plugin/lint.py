@@ -12,6 +12,7 @@ from pathlib import Path
 import httpx
 import rich_click as click
 from pydantic import ValidationError
+from rich.text import Text
 
 from hcli.lib.console import console
 from hcli.lib.ida.plugin import (
@@ -406,6 +407,19 @@ def _lint_plugin_archive(zip_data: bytes, source_name: str, result: LintResult) 
     """Lint plugins in a .zip archive from bytes."""
     plugins_found = []
     with zipfile.ZipFile(io.BytesIO(zip_data), "r") as zip_file:
+        # orig_filename, because zipfile on Windows replaces backslashes in filename
+        backslash_names = [info.orig_filename for info in zip_file.infolist() if "\\" in info.orig_filename]
+        if backslash_names:
+            console.print(
+                Text.assemble(
+                    ("Error", "red"),
+                    f" ({source_name}): {len(backslash_names)} archive entries use backslashes "
+                    f"as path separators, for example '{backslash_names[0]}'. "
+                    "The ZIP format requires forward slashes. Rebuild the archive with a tool that writes forward slashes.",
+                )
+            )
+            result.errors += 1
+
         for file_path in zip_file.namelist():
             if not file_path.endswith("ida-plugin.json"):
                 continue
