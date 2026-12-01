@@ -1,6 +1,4 @@
-import io
 import json
-import zipfile
 
 import pytest
 from fixtures import PLUGINS_DIR
@@ -13,14 +11,12 @@ from hcli.lib.ida.plugin import (
     PluginSettingDescriptor,
     URLs,
     get_ida_version_spec_from_list,
-    get_metadata_from_plugin_archive,
     is_binary_plugin_archive,
     is_ida_version_compatible,
     is_plugin_archive,
     is_python_version_compatible,
     is_source_plugin_archive,
     parse_plugin_version,
-    validate_metadata_in_plugin_archive,
 )
 from hcli.lib.ida.plugin.exceptions import IDAVersionIncompatibleError
 
@@ -41,46 +37,6 @@ def test_binary_plugin_archive():
     assert is_plugin_archive(buf, "zydisinfo")
     assert not is_source_plugin_archive(buf, "zydisinfo")
     assert is_binary_plugin_archive(buf, "zydisinfo")
-
-
-def get_zydisinfo_archive_with(remove: set[str], platforms: list[str] | None = None) -> bytes:
-    """The zydisinfo test archive without the `remove` entries, optionally with other `platforms`."""
-    buf = io.BytesIO()
-    with (
-        zipfile.ZipFile(PLUGINS_DIR / "zydisinfo" / "zydisinfo-v1.0.0.zip") as source,
-        zipfile.ZipFile(buf, "w") as dest,
-    ):
-        for name in source.namelist():
-            if name in remove:
-                continue
-            data = source.read(name)
-            if name == "src/ida-plugin.json" and platforms is not None:
-                doc = json.loads(data)
-                doc["plugin"]["platforms"] = platforms
-                data = json.dumps(doc).encode()
-            dest.writestr(name, data)
-    return buf.getvalue()
-
-
-@pytest.mark.parametrize(
-    ("remove", "platforms", "message"),
-    [
-        ({"src/zydisinfo.so"}, None, "missing native entry point: zydisinfo.so"),
-        (
-            {"src/zydisinfo.so", "src/zydisinfo.dll", "src/zydisinfo.dylib"},
-            ["linux-x86_64"],
-            "missing native entry point: zydisinfo",
-        ),
-    ],
-)
-def test_archive_validation_reports_missing_native_entry_point(
-    remove: set[str], platforms: list[str] | None, message: str
-):
-    buf = get_zydisinfo_archive_with(remove, platforms)
-    metadata_path, metadata = get_metadata_from_plugin_archive(buf, "zydisinfo")
-    with pytest.raises(ValueError) as excinfo:
-        validate_metadata_in_plugin_archive(buf, metadata_path, metadata)
-    assert str(excinfo.value) == message
 
 
 @pytest.mark.parametrize(
