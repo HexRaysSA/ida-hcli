@@ -2,6 +2,9 @@
 
 A Plugin Archive is a ZIP archive that contains an IDA plugin and its associated `ida-plugin.json` metadata file.
 The metadata file should be found in the root directory of the plugin within the archive.
+Entry names in the archive must use `/` as the path separator, as the ZIP format requires.
+Windows PowerShell 5.1 `Compress-Archive` writes `\` instead. HCLI on Windows reads such an archive, but HCLI on Linux and macOS and the plugin repository indexer do not find its plugin files, so use a tool that writes `/`, such as `git archive --format=zip`.
+`hcli plugin lint` reports archives that contain `\`.
 
 For example:
 

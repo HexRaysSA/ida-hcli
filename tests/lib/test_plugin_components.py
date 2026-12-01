@@ -1530,3 +1530,25 @@ def test_snapshot_resolves_inline_python_deps_on_root():
     location = next(iter(plugins[0].versions.values()))[0]
     assert isinstance(location.metadata.plugin.python_dependencies, list)
     assert "httpx" in location.metadata.plugin.python_dependencies
+
+
+def test_lint_errors_on_backslash_separators_in_archive(virtual_ida_environment, tmp_path):
+    buf = io.BytesIO()
+    metadata = _make_plugin_metadata("my-plugin", "1.0.0")
+    with zipfile.ZipFile(buf, "w") as zf:
+        for name, content in [
+            ("my-plugin\\ida-plugin.json", json.dumps(metadata)),
+            ("my-plugin\\my-plugin.py", "# plugin"),
+        ]:
+            info = zipfile.ZipInfo()
+            info.filename = name
+            zf.writestr(info, content)
+
+    zip_path = tmp_path / "plugin.zip"
+    zip_path.write_bytes(buf.getvalue())
+
+    runner = CliRunner(mix_stderr=False)
+    result = runner.invoke(plugin_group, ["lint", str(zip_path)])
+    assert result.exit_code != 0, result.output
+    assert "my-plugin\\ida-plugin.json" in result.output
+    assert "backslash" in result.output.replace("\n", " ").lower()
