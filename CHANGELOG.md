@@ -26,6 +26,7 @@
 - `hcli packs lumina get` and `push` without PACKS report a usage error that says `'*'` selects every pack, before any login check
 
 ### Fixed
+- `hcli update` on a standalone installation no longer prints a second update notice after the update or when hcli is already current
 - hcli sends your API key only to the Hex-Rays API. Before, when a request such as a download by `hcli download`, `hcli share get`, or `hcli share list` was redirected to another host, such as the storage that serves the file, the `x-api-key` header went along with it, also on the request that checks whether a cached download is still current. Bearer tokens from `hcli login` were not affected
 - `hcli plugin lint` reports a plugin archive whose entry names use backslashes as path separators, which Windows PowerShell 5.1 `Compress-Archive` writes. hcli on Windows installs such an archive, but hcli on Linux and macOS and the plugin repository indexer do not find its plugin files. Before, lint on Linux and macOS reported only a missing entry point, and lint on Windows passed (#480)
 - `hcli plugin lint`, `hcli plugin install`, and `hcli plugin bundle create` show the file name in the error for a missing native entry point. Before, the error showed a Python tuple of a format string and the name (#479)
