@@ -115,6 +115,7 @@ _AGENT_DEFINITIONS = {
     "claude": AgentDefinition(name="Claude Code", supports_local=True),
     "codex": AgentDefinition(name="Codex CLI", supports_local=False),
     "copilot": AgentDefinition(name="GitHub Copilot CLI", supports_local=False),
+    "agy": AgentDefinition(name="Antigravity", supports_local=False),
     "pi": AgentDefinition(name="Pi", supports_local=True),
     "omp": AgentDefinition(name="Oh My Pi", supports_local=True),
 }
@@ -317,6 +318,10 @@ def _install_omp(agent: Agent, scope: Scope) -> None:
     _run_checked(agent, ["plugin", "install", "github:HexRaysSA/ida-mcp#latest", "--scope", cli_scope])
 
 
+def _install_agy(agent: Agent) -> None:
+    _run_checked(agent, ["plugin", "install", "https://github.com/HexRaysSA/ida-mcp"])
+
+
 def _install_agent(agent: Agent, scope: Scope) -> None:
     if agent.command == "claude":
         _install_claude(agent, scope)
@@ -324,6 +329,8 @@ def _install_agent(agent: Agent, scope: Scope) -> None:
         _install_codex(agent)
     elif agent.command == "copilot":
         _install_copilot(agent)
+    elif agent.command == "agy":
+        _install_agy(agent)
     elif agent.command == "pi":
         _install_pi(agent, scope)
     elif agent.command == "omp":
@@ -376,7 +383,7 @@ def _install_ida_plugin(ctx: click.Context) -> None:
 @click.command()
 @click.pass_context
 def install(ctx: click.Context) -> None:
-    """Install IDA MCP for Claude, Codex, Copilot, Pi, or Oh My Pi."""
+    """Install IDA MCP for Claude, Codex, Copilot, Antigravity, Pi, or Oh My Pi."""
     _install_ida_plugin(ctx)
     _require_uv()
 
@@ -385,7 +392,7 @@ def install(ctx: click.Context) -> None:
         # The IDA-side plugin is installed either way, so an agent we cannot
         # drive is not a failure: hand over the configuration to apply by hand.
         stderr_console.print(
-            "[yellow]No supported agent command found on PATH (claude, codex, copilot, pi, or omp).[/yellow]"
+            "[yellow]No supported agent command found on PATH (claude, codex, copilot, agy, pi, or omp).[/yellow]"
         )
         _print_mcp_json()
         return
