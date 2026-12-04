@@ -48,6 +48,7 @@ def make_fake_agent(
         "claude": ("Claude Code", True),
         "codex": ("Codex CLI", False),
         "copilot": ("GitHub Copilot CLI", False),
+        "agy": ("Antigravity", False),
         "pi": ("Pi", True),
         "omp": ("Oh My Pi", True),
     }
@@ -172,6 +173,16 @@ def test_copilot_updates_existing_plugin_and_marketplace(tmp_path: Path) -> None
         ["plugin", "list"],
         ["plugin", "marketplace", "update", "HexRaysSA"],
         ["plugin", "update", "ida-mcp"],
+    ]
+
+
+def test_agy_installs_plugin_from_github(tmp_path: Path) -> None:
+    agent, log_path = make_fake_agent(tmp_path, "agy", {})
+
+    _install_agent(agent, "global")
+
+    assert read_commands(log_path) == [
+        ["plugin", "install", "https://github.com/HexRaysSA/ida-mcp"],
     ]
 
 
