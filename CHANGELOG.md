@@ -23,6 +23,7 @@
 - Add `hcli extension` as an alias for `hcli plugin`, so `hcli extension install <plugin>` uses the plugin manager
 
 ### Fixed
+- `hcli update` no longer prints a second `Update available!` notice after successfully updating a standalone installation
 - `hcli plugin lint` reports a plugin archive whose entry names use backslashes as path separators, which Windows PowerShell 5.1 `Compress-Archive` writes. hcli on Windows installs such an archive, but hcli on Linux and macOS and the plugin repository indexer do not find its plugin files. Before, lint on Linux and macOS reported only a missing entry point, and lint on Windows passed (#480)
 - `hcli plugin lint`, `hcli plugin install`, and `hcli plugin bundle create` show the file name in the error for a missing native entry point. Before, the error showed a Python tuple of a format string and the name (#479)
 - On Linux and macOS, hcli writes `config.json`, which holds your account token, with mode 0600 and creates its config directory with mode 0700, so other local users cannot read the token. Before, both got their permissions from the umask, typically 0644 and 0755. The next time it runs, hcli removes the group and other permissions of an existing config directory and `config.json`. hcli also writes the config through a temporary file, so a crash during a write no longer leaves a truncated config (#473)

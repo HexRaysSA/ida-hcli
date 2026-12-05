@@ -233,9 +233,10 @@ def cli(_ctx, auth, auth_credentials, disable_updates: bool):
 
         truststore.inject_into_ssl()
 
-    if is_binary() and not (disable_updates or ENV.HCLI_DISABLE_UPDATES):
-        global update_checker
-
+    global update_checker
+    update_checker = None
+    # The update command checks for updates itself
+    if _ctx.invoked_subcommand != "update" and is_binary() and not (disable_updates or ENV.HCLI_DISABLE_UPDATES):
         # Initialize update checker
         update_checker = BackgroundUpdateChecker(get_default_cache_directory())
 
