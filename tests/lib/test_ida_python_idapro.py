@@ -5,6 +5,7 @@ real libida, but everything downstream of the libpython path is plain path and
 filename logic that can be driven from a tmp_path layout.
 """
 
+import os
 import sys
 
 import pytest
@@ -138,6 +139,143 @@ def test_find_python_executable_without_a_stdlib_around_the_library(tmp_path, mo
         idapro.find_python_executable()
 
 
+def _make_venv(tmp_path, name="venv", cfg_version="3.14.2", cfg_key="version_info"):
+    """A venv shaped the way detect_venv() looks for one: bin/python + ../pyvenv.cfg."""
+    venv = tmp_path / name
+    bin_dir = venv / ("Scripts" if os.name == "nt" else "bin")
+    bin_dir.mkdir(parents=True)
+    exe = bin_dir / ("python.exe" if os.name == "nt" else "python")
+    exe.write_text("", encoding="utf-8")
+    exe.chmod(0o755)  # shutil.which, like search_path, needs it executable
+    (venv / "pyvenv.cfg").write_text(f"home = /base\n{cfg_key} = {cfg_version}\n", encoding="utf-8")
+    return venv, exe
+
+
+def _activate(monkeypatch, venv, shell_activated=True):
+    """Put the venv on $PATH the way the activate script does."""
+    bin_dir = venv / ("Scripts" if os.name == "nt" else "bin")
+    monkeypatch.setenv("PATH", str(bin_dir))
+    monkeypatch.delenv("IDAPYTHON_VENV_EXECUTABLE", raising=False)
+    if shell_activated:
+        monkeypatch.setenv("VIRTUAL_ENV_PROMPT", venv.name)
+    else:
+        monkeypatch.delenv("VIRTUAL_ENV_PROMPT", raising=False)
+
+
+def test_detect_venv_finds_python_on_path(tmp_path, monkeypatch):
+    """detect_venv()'s second branch: `python` on $PATH with ../pyvenv.cfg."""
+    venv, exe = _make_venv(tmp_path)
+    _activate(monkeypatch, venv)
+
+    assert idapro._detect_venv() == (exe, False)
+
+
+def test_detect_venv_prefers_the_explicit_env_var(tmp_path, monkeypatch):
+    """detect_venv()'s first branch wins, and needs no pyvenv.cfg at all."""
+    venv, _exe = _make_venv(tmp_path)
+    other = tmp_path / "elsewhere" / "python"
+    other.parent.mkdir(parents=True)
+    other.write_text("", encoding="utf-8")
+    other.chmod(0o755)
+
+    _activate(monkeypatch, venv)
+    monkeypatch.setenv("IDAPYTHON_VENV_EXECUTABLE", str(other))
+
+    assert idapro._detect_venv() == (other, True)
+
+
+def test_detect_venv_ignores_a_nonexistent_explicit_path(tmp_path, monkeypatch):
+    venv, exe = _make_venv(tmp_path)
+    _activate(monkeypatch, venv)
+    monkeypatch.setenv("IDAPYTHON_VENV_EXECUTABLE", str(tmp_path / "missing" / "python"))
+
+    assert idapro._detect_venv() == (exe, False)
+
+
+def test_detect_venv_ignores_a_python_that_is_not_in_a_venv(tmp_path, monkeypatch):
+    """No ../pyvenv.cfg means it is a plain interpreter, not a venv."""
+    bin_dir = tmp_path / "usr" / "bin"
+    bin_dir.mkdir(parents=True)
+    plain = bin_dir / ("python.exe" if os.name == "nt" else "python")
+    plain.write_text("", encoding="utf-8")
+    plain.chmod(0o755)
+    monkeypatch.setenv("PATH", str(bin_dir))
+    monkeypatch.delenv("IDAPYTHON_VENV_EXECUTABLE", raising=False)
+
+    assert idapro._detect_venv() is None
+
+
+def test_detect_venv_without_python_on_path(tmp_path, monkeypatch):
+    monkeypatch.setenv("PATH", str(tmp_path / "empty"))
+    monkeypatch.delenv("IDAPYTHON_VENV_EXECUTABLE", raising=False)
+
+    assert idapro._detect_venv() is None
+
+
+def test_matching_user_venv_python_returns_the_venv_when_versions_agree(tmp_path, monkeypatch):
+    venv, exe = _make_venv(tmp_path)
+    _activate(monkeypatch, venv)
+
+    assert idapro._matching_user_venv_python((3, 14, "")) == exe
+
+
+def test_matching_user_venv_python_ignores_an_unactivated_path_venv(tmp_path, monkeypatch):
+    """`uv run hcli` puts a venv on $PATH without the user working in it."""
+    venv, _exe = _make_venv(tmp_path)
+    _activate(monkeypatch, venv, shell_activated=False)
+
+    assert idapro._matching_user_venv_python((3, 14, "")) is None
+
+
+def test_matching_user_venv_python_trusts_the_explicit_env_var_unactivated(tmp_path, monkeypatch):
+    """IDAPYTHON_VENV_EXECUTABLE is deliberate, so it needs no shell activation."""
+    venv, exe = _make_venv(tmp_path)
+    _activate(monkeypatch, venv, shell_activated=False)
+    monkeypatch.setenv("IDAPYTHON_VENV_EXECUTABLE", str(exe))
+
+    assert idapro._matching_user_venv_python((3, 14, "")) == exe
+
+
+def test_matching_user_venv_python_ignores_a_mismatched_venv(tmp_path, monkeypatch):
+    """A venv built on another version cannot be the one IDA's libpython loads."""
+    venv, _exe = _make_venv(tmp_path, cfg_version="3.11.9")
+    _activate(monkeypatch, venv)
+
+    assert idapro._matching_user_venv_python((3, 14, "")) is None
+
+
+@pytest.mark.parametrize("modifiers", ["t", "d"])
+def test_matching_user_venv_python_refuses_abi_suffixed_libpython(tmp_path, monkeypatch, modifiers):
+    """pyvenv.cfg records no ABI suffix, so 3.14 must not match libpython3.14t."""
+    venv, _exe = _make_venv(tmp_path)
+    _activate(monkeypatch, venv)
+
+    assert idapro._matching_user_venv_python((3, 14, modifiers)) is None
+
+
+def test_matching_user_venv_python_reads_the_stdlib_venv_key(tmp_path, monkeypatch):
+    """The stdlib venv module writes `version`, uv writes `version_info`."""
+    venv, exe = _make_venv(tmp_path, cfg_version="3.14.2", cfg_key="version")
+    _activate(monkeypatch, venv)
+
+    assert idapro._matching_user_venv_python((3, 14, "")) == exe
+
+
+def test_matching_user_venv_python_without_a_version_in_pyvenv_cfg(tmp_path, monkeypatch):
+    venv, _exe = _make_venv(tmp_path)
+    (venv / "pyvenv.cfg").write_text("home = /base\n", encoding="utf-8")
+    _activate(monkeypatch, venv)
+
+    assert idapro._matching_user_venv_python((3, 14, "")) is None
+
+
+def test_matching_user_venv_python_without_any_venv(tmp_path, monkeypatch):
+    monkeypatch.setenv("PATH", str(tmp_path / "empty"))
+    monkeypatch.delenv("IDAPYTHON_VENV_EXECUTABLE", raising=False)
+
+    assert idapro._matching_user_venv_python((3, 14, "")) is None
+
+
 def test_rc_file_that_only_binds_keys_keeps_the_fast_path(tmp_path, monkeypatch):
     monkeypatch.setenv("HCLI_IDAUSR", str(tmp_path))
     monkeypatch.setenv("PATH", str(tmp_path / "nowhere"))
@@ -155,13 +293,21 @@ def test_rc_file_that_moves_the_interpreter_forces_the_probe(tmp_path, monkeypat
     assert _may_run_in_virtualenv()
 
 
-def test_unactivated_path_venv_keeps_the_fast_path(tmp_path, monkeypatch):
-    """`uv run` puts a venv on $PATH without activating it in the shell."""
+def test_an_activated_venv_keeps_the_fast_path(tmp_path, monkeypatch):
+    """The venv IDA resolves from $PATH is readable, so it needs no probe."""
     monkeypatch.setenv("HCLI_IDAUSR", str(tmp_path))
-    bin_dir = tmp_path / "venv" / ("Scripts" if sys.platform == "win32" else "bin")
-    bin_dir.mkdir(parents=True)
-    (bin_dir.parent / "pyvenv.cfg").write_text("home = /base\n", encoding="utf-8")
-    monkeypatch.setenv("PATH", str(bin_dir))
-    monkeypatch.delenv("VIRTUAL_ENV_PROMPT", raising=False)
+    venv, _exe = _make_venv(tmp_path)
+    _activate(monkeypatch, venv)
 
     assert not _may_run_in_virtualenv()
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="POSIX layout")
+def test_find_python_executable_prefers_a_matching_venv(tmp_path, monkeypatch):
+    _, libpython, exe = _make_posix_prefix(tmp_path)
+    venv, venv_exe = _make_venv(tmp_path)
+    _activate(monkeypatch, venv)
+    monkeypatch.setattr(idapro, "_read_target_dll", lambda: str(libpython))
+
+    assert idapro.find_python_executable() == venv_exe
+    assert venv_exe != exe

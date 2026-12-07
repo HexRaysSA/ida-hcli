@@ -362,6 +362,18 @@ def find_candidate_virtual_envs() -> list[VenvCandidate]:
     return candidates
 
 
+def is_shell_activated_virtual_env() -> bool:
+    """Whether `$VIRTUAL_ENV` was activated in the user's shell.
+
+    The `activate` script exports `$VIRTUAL_ENV_PROMPT` alongside
+    `$VIRTUAL_ENV` - both the stdlib venv module and uv write it.  Launchers
+    that merely point a child process at a venv (`uv run`, `poetry run`, ...)
+    set `$VIRTUAL_ENV` on its own, so the prompt variable distinguishes an
+    environment the user works in from one that describes how HCLI was started.
+    """
+    return bool(os.environ.get("VIRTUAL_ENV_PROMPT"))
+
+
 def resolve_user_virtual_env() -> Path | None:
     """Resolve the user's activated virtual environment.
 

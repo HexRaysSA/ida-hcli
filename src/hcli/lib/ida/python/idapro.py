@@ -15,10 +15,12 @@ import ctypes
 import logging
 import os
 import re
+import shutil
 import sys
 from pathlib import Path
 
 from hcli.lib.ida import find_current_ida_install_directory, get_ida_path
+from hcli.lib.venv import get_virtual_env_version, is_shell_activated_virtual_env
 
 from . import PythonNotFoundError
 
@@ -123,6 +125,73 @@ def _executable_of(prefix: str, version: Version) -> str | None:
     return next((c for c in candidates if os.path.isfile(c)), None)
 
 
+def _detect_venv() -> tuple[Path, bool] | None:
+    """The venv interpreter IDAPython would pick, and whether it was explicit.
+
+    A port of detect_venv() in idapython.cpp, which is the whole of IDA's venv
+    detection: $IDAPYTHON_VENV_EXECUTABLE when it names an existing file, else
+    the first `python` on $PATH whose ../pyvenv.cfg exists. $VIRTUAL_ENV is not
+    consulted - only the $PATH entry that activation prepends.
+    """
+    explicit = os.environ.get("IDAPYTHON_VENV_EXECUTABLE")
+    if explicit and os.path.isfile(explicit):
+        return Path(explicit), True
+
+    found = shutil.which("python")
+    if found is None:
+        return None
+    if not (Path(found).parent.parent / "pyvenv.cfg").is_file():
+        return None
+    return Path(found), False
+
+
+def _matching_user_venv_python(version: Version) -> Path | None:
+    """The venv IDAPython would load, when it can actually be loaded.
+
+    IDA resolves a venv from $PATH (or $IDAPYTHON_VENV_EXECUTABLE) at startup,
+    so when one is in play that is where dependencies belong: installing into
+    the base prefix instead would leave them off IDAPython's sys.path.
+
+    Two guards on top of IDA's own logic. IDA reads the environment it is
+    launched in, whereas we read HCLI's - identical when the user activated a
+    venv in their shell, but `uv run hcli` also puts a venv on $PATH without the
+    user working in it, so a $PATH match is only trusted when the shell shows
+    activation. And IDA loads the libpython named in the registry regardless of
+    the venv, so a venv built on another major.minor is unloadable however it
+    was found.
+    """
+    detected = _detect_venv()
+    if detected is None:
+        return None
+    venv_python, explicit = detected
+
+    if not explicit and not is_shell_activated_virtual_env():
+        logger.debug("ignoring %s: on $PATH but not activated in the shell", venv_python)
+        return None
+
+    major, minor, modifiers = version
+    if modifiers:
+        # pyvenv.cfg records no ABI suffix, so a plain 3.14 venv would appear
+        # to match a free-threaded libpython3.14t. Refuse rather than guess.
+        logger.debug("not considering a virtualenv: IDA's libpython is %d.%d%s", major, minor, modifiers)
+        return None
+
+    venv = venv_python.parent.parent
+    venv_version = get_virtual_env_version(venv)
+    if venv_version != f"{major}.{minor}":
+        logger.debug(
+            "ignoring virtualenv %s: built on %s, IDA's libpython is %d.%d",
+            venv,
+            venv_version,
+            major,
+            minor,
+        )
+        return None
+
+    logger.debug("using virtualenv matching IDA's libpython: %s", venv_python)
+    return venv_python
+
+
 def find_python_executable() -> Path:
     """Locate IDA's Python executable from IDA's configured libpython.
 
@@ -138,6 +207,10 @@ def find_python_executable() -> Path:
     version = _version_of(libpath)
     if version is None:
         raise PythonNotFoundError(f"could not determine the Python version of {libpath}.\n{hint}")
+
+    venv_python = _matching_user_venv_python(version)
+    if venv_python is not None:
+        return venv_python
 
     prefix = _prefix_of(libpath, version)
     if prefix is None:

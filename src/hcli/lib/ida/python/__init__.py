@@ -7,7 +7,6 @@ import logging
 import os
 import re
 import shlex
-import shutil
 import subprocess
 import tempfile
 from collections.abc import Generator, Sequence
@@ -277,11 +276,11 @@ _VENV_RC_MARKERS = ("sys.prefix", "addsitedir", "activate_this", "VIRTUAL_ENV")
 
 
 def _may_run_in_virtualenv() -> bool:
-    """Could IDAPython end up in a virtualenv that IDA's configuration does not name?
+    """Could IDAPython end up in a virtualenv that nothing outside IDA names?
 
-    idapythonrc.py runs inside IDA and can move sys.prefix, and IDA resolves a
-    venv from $PATH at startup. Neither is visible in the registry, so when
-    either is possible the interpreter has to be probed through idat.
+    The venv IDA resolves from $PATH at startup is read directly, but
+    idapythonrc.py runs inside IDA and can move sys.prefix afterwards, which
+    leaves no trace to read, so the interpreter has to be probed through idat.
 
     The rc file is matched on the calls that move the interpreter; only running
     it would settle the question, and that is the probe this avoids. Selecting
@@ -300,14 +299,7 @@ def _may_run_in_virtualenv() -> bool:
     except (ValueError, OSError):
         return True
 
-    # $VIRTUAL_ENV_PROMPT is exported by the activate script. `uv run` and
-    # `poetry run` put a venv on $PATH without it: that venv describes how HCLI
-    # was started, not an environment IDA will be launched from.
-    if not os.environ.get("VIRTUAL_ENV_PROMPT"):
-        return False
-
-    found = shutil.which("python")
-    return bool(found and (Path(found).parent.parent / "pyvenv.cfg").is_file())
+    return False
 
 
 def resolve_current_python(*, use_configuration: bool = False) -> ResolvedPython:
@@ -341,8 +333,9 @@ def resolve_current_python(*, use_configuration: bool = False) -> ResolvedPython
 
     # Reading IDA's configured libpython costs nothing; the idat probe below
     # launches IDA, which is slow and unavailable on editions without idat.
-    # The registry names the base installation only, so anything that can put
-    # IDAPython in a virtualenv has to be probed instead.
+    # It names the base installation only, so the venv IDA would resolve at
+    # startup is applied on top, and what only running IDA can answer is
+    # probed instead.
     from . import idapro
 
     if use_configuration and not _may_run_in_virtualenv():
