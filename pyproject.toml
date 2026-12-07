@@ -27,6 +27,9 @@ dependencies = [
     "tenacity>=8.0.0",
     "truststore>=0.10.4",
     "zstandard>=0.22",
+    # Pushes Lumina packs. Only where it has wheels (platform_machine is 'x86_64'/'aarch64' on Linux,
+    # 'x86_64'/'arm64' on macOS, 'AMD64'/'ARM64' on Windows); elsewhere `hcli packs lumina push` says so.
+    "ida-packs>=0.1.0a3,<0.2; (sys_platform == 'linux' and (platform_machine == 'x86_64' or platform_machine == 'aarch64')) or (sys_platform == 'darwin' and (platform_machine == 'x86_64' or platform_machine == 'arm64')) or (sys_platform == 'win32' and (platform_machine == 'AMD64' or platform_machine == 'ARM64'))",
 ]
 
 [project.urls]

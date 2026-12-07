@@ -296,6 +296,13 @@ def no_tcp(monkeypatch: pytest.MonkeyPatch) -> None:
     )
 
 
+@pytest.fixture
+def no_ida_packs_build(monkeypatch: pytest.MonkeyPatch) -> None:
+    """A platform ida-packs has no build for: doctor checks the key with its own httpx lookup."""
+    # The package re-exports the ``doctor`` command under the module's name.
+    monkeypatch.setattr(importlib.import_module("hcli.commands.packs.doctor"), "ida_packs_platform", lambda: False)
+
+
 def _checks(*args: Any) -> list[Any]:
     """doctor's checks, run to completion."""
     return asyncio.run(_run_checks(*args))
@@ -305,7 +312,7 @@ def _statuses(checks: list[Any]) -> dict[str, Status]:
     return {check.name: check.status for check in checks}
 
 
-def test_doctor_all_ok(monkeypatch: pytest.MonkeyPatch, no_tcp: None, tmp_path: Path) -> None:
+def test_doctor_all_ok(monkeypatch: pytest.MonkeyPatch, no_tcp: None, no_ida_packs_build: None, tmp_path: Path) -> None:
     monkeypatch.setenv("HCLI_IDAUSR", str(tmp_path))
     (tmp_path / "sig").mkdir()
     monkeypatch.setenv(SERVER_ENV, "http://127.0.0.1:18080")
@@ -386,7 +393,7 @@ def _lumina_transport(*, ready: bool = True, key_status: int = 200) -> httpx.Moc
     return httpx.MockTransport(handler)
 
 
-def test_doctor_server_refuses_key(monkeypatch: pytest.MonkeyPatch, no_tcp: None) -> None:
+def test_doctor_server_refuses_key(monkeypatch: pytest.MonkeyPatch, no_tcp: None, no_ida_packs_build: None) -> None:
     monkeypatch.setenv(SERVER_ENV, "http://127.0.0.1:18080/")
     monkeypatch.setenv(API_KEY_ENV, "k" * 40)
     checks = _checks(FakeBackend(_objects()), _lumina_transport(key_status=401))

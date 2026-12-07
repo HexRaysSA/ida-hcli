@@ -32,7 +32,6 @@ from pydantic import BaseModel, ConfigDict, ValidationError
 
 from hcli.env import ENV
 from hcli.lib.packs.errors import InvalidStateError, LocalIOError
-from hcli.lib.packs.lumina.importer import ImportTotals
 from hcli.lib.packs.models import ReleasePack
 from hcli.lib.packs.server import LuminaServer
 from hcli.lib.packs.store import write_atomic
@@ -47,6 +46,23 @@ class _StateModel(BaseModel):
     model_config = ConfigDict(extra="ignore")
 
 
+class PushTotals(_StateModel):
+    """A push's totals, as ida-packs reports them: ``pushed`` = ``added`` + ``ok`` + ``other`` + ``invalid_names``."""
+
+    packs: int = 0
+    members: int = 0
+    rows: int = 0
+    pushed: int = 0
+    added: int = 0
+    ok: int = 0
+    other: int = 0
+    # Functions left out because the server refused their names (absent in state written before it was counted).
+    invalid_names: int = 0
+
+    def __add__(self, other: PushTotals) -> PushTotals:
+        return PushTotals(**{name: getattr(self, name) + getattr(other, name) for name in PushTotals.model_fields})
+
+
 class PushRecord(_StateModel):
     """One pack this machine pushed to the server, successfully and in full."""
 
@@ -56,7 +72,7 @@ class PushRecord(_StateModel):
     snapshot: str
     pushed_at: str
     # The import's totals for this one push.
-    totals: ImportTotals = ImportTotals()
+    totals: PushTotals = PushTotals()
 
 
 class ServerState(_StateModel):

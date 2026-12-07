@@ -1,19 +1,35 @@
 from __future__ import annotations
 
+import _thread
 import asyncio
+import builtins
+import contextlib
 import importlib
+import io
 import json
 import os
+import re
+import shutil
+import signal
+import socket
 import ssl
+import struct
+import subprocess
+import sys
+import threading
+import typing
+from collections.abc import Callable, Generator
 from dataclasses import dataclass, field
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
-from types import SimpleNamespace
 from typing import Any
 
 import httpx
+import ida_packs
 import pytest
-from click.testing import CliRunner
+from click.testing import CliRunner, Result
 from conftest import (
+    KV_PREFIX,
     LUMINA_KV,
     FakeBackend,
     lumina_arrow,
@@ -25,18 +41,29 @@ from conftest import (
     pack_key,
     use_backend,
 )
+from ida_packs import lumina as ida_lumina
+from rich.console import Console
 
 from hcli.commands.packs import packs
 from hcli.commands.packs.acquire import link_or_copy, obtain_pack
-from hcli.commands.packs.push import PushSettings
+from hcli.commands.packs.doctor import Status
+from hcli.commands.packs.doctor import _check_server as _doctor_check_server
+from hcli.commands.packs.push import (
+    RERUN_HINT,
+    PushSettings,
+    ida_packs_platform,
+    interruptible,
+    pack_error,
+    require_ida_packs,
+)
 from hcli.lib.packs.errors import (
     InvalidServerError,
     InvalidStateError,
     LocalIOError,
     MissingApiKeyError,
     PacksError,
+    PushConfigError,
 )
-from hcli.lib.packs.lumina.arrow import KV_PREFIX
 from hcli.lib.packs.models import PackFormat, ReleasePack
 from hcli.lib.packs.repository import PackRepository
 from hcli.lib.packs.server import (
@@ -63,6 +90,20 @@ KEY = "lumina-test-key-0123456789abcdef"
 SERVER = "http://127.0.0.1:18080"
 
 # the API key
+
+
+@pytest.mark.parametrize(
+    ("value", "words"),
+    [
+        ("   ", "API key is empty"),
+        ("hrlu key", "API key has characters outside printable ASCII"),
+        ("hrlué", "API key has characters outside printable ASCII"),
+    ],
+)
+def test_the_api_key_is_trimmed_and_header_safe(value: str, words: str) -> None:
+    with pytest.raises(PushConfigError, match=f"{API_KEY_ENV}: {words}"):
+        ApiKey(value=value).read()
+    assert ApiKey(value=f"\n  {KEY}\n").read() == KEY
 
 
 def test_api_key_resolution_and_redaction(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -282,59 +323,121 @@ def test_link_or_copy_falls_back_to_a_copy(tmp_path: Path, monkeypatch: pytest.M
 
 
 @dataclass
-class FakeLumina:
-    """The Lumina server: the read-only key lookup push makes first, then ``/api/metadata`` pushes."""
+class Request:
+    path: str
+    authorization: str | None
+    body: dict[str, Any]
 
+
+@dataclass
+class FakeLumina:
+    """A Lumina server on a local port: the read-only key lookup push makes first, then ``/api/metadata`` pushes."""
+
+    url: str = ""
+    # The lookup's answer (default: NOT_FOUND).
     status: int = 200
     headers: dict[str, str] = field(default_factory=dict)
-    error: Exception | None = None
-    requests: list[httpx.Request] = field(default_factory=list)
-    ca_certs: list[Path | None] = field(default_factory=list)
+    # The body of a 200 lookup answer instead of NOT_FOUND (one that is not a Lumina metadata response).
+    lookup_body: Any = None
+    requests: list[Request] = field(default_factory=list)
     # Pushes: the status to answer for a member's input name (default 200), what was stored.
     push_status: dict[str, int] = field(default_factory=dict)
+    # Pushes of these inputs get their connection reset (a transport failure, not retried).
+    reset_on: set[str] = field(default_factory=set)
+    # A push of this input interrupts the main thread, as Ctrl-C does.
     interrupt_on: str | None = None
     stored: set[str] = field(default_factory=set)
 
     @property
-    def pushes(self) -> list[dict[str, Any]]:
-        return [json.loads(r.content) for r in self.requests if r.url.path.endswith("/api/metadata")]
+    def host(self) -> str:
+        return self.url.split("://", 1)[1]
 
-    def handle(self, request: httpx.Request) -> httpx.Response:
-        self.requests.append(request)
-        if self.error is not None:
-            raise self.error
-        assert request.headers["Authorization"] == f"Bearer {KEY}"
-        if request.url.path.endswith("/api/metadata"):
-            body = json.loads(request.content)
-            if body["input"] == self.interrupt_on:
-                raise KeyboardInterrupt
-            status = self.push_status.get(body["input"], 200)
-            if status != 200:
-                return httpx.Response(status, json={"error": "scripted"})
-            codes = [{"code": "OK" if f["pattern"] in self.stored else "ADDED"} for f in body["funcs"]]
-            self.stored.update(f["pattern"] for f in body["funcs"])
-            return httpx.Response(200, json={"results": codes})
-        assert request.url.path.endswith("/api/metadata/lookup")
-        if self.status != 200:
-            message = "admin privilege required" if self.status == 403 else "nope"
-            return httpx.Response(self.status, headers=self.headers, json={"error": "forbidden", "message": message})
-        return httpx.Response(200, json={"results": [{"code": "NOT_FOUND"}]})
+    @property
+    def pushes(self) -> list[dict[str, Any]]:
+        return [r.body for r in self.requests if r.path == "/api/metadata"]
+
+    def answer(self, request: Request) -> tuple[int, dict[str, str], Any] | None:
+        """Status, headers and JSON body; None resets the connection."""
+        if request.authorization != f"Bearer {KEY}":
+            return 401, {}, {"error": "unauthorized"}
+        if request.path.endswith("/api/metadata/lookup"):
+            if self.status != 200:
+                message = "admin privilege required" if self.status == 403 else "nope"
+                return self.status, self.headers, {"error": "forbidden", "message": message}
+            if self.lookup_body is not None:
+                return 200, {}, self.lookup_body
+            return 200, {}, {"results": [{"code": "NOT_FOUND"}]}
+        assert request.path == "/api/metadata", request.path
+        name = request.body["input"]
+        if name == self.interrupt_on:
+            _thread.interrupt_main()
+        if name in self.reset_on:
+            return None
+        status = self.push_status.get(name, 200)
+        if status != 200:
+            return status, {}, {"error": "scripted"}
+        codes = [{"code": "OK" if f["pattern"] in self.stored else "ADDED"} for f in request.body["funcs"]]
+        self.stored.update(f["pattern"] for f in request.body["funcs"])
+        return 200, {}, {"results": codes}
+
+
+def _handler(fake: FakeLumina) -> type[BaseHTTPRequestHandler]:
+    class Handler(BaseHTTPRequestHandler):
+        def do_POST(self) -> None:
+            length = int(self.headers.get("Content-Length", "0"))
+            request = Request(self.path, self.headers.get("Authorization"), json.loads(self.rfile.read(length)))
+            fake.requests.append(request)
+            answer = fake.answer(request)
+            if answer is None:
+                # Linger 0: close with RST, not FIN.
+                self.connection.setsockopt(socket.SOL_SOCKET, socket.SO_LINGER, struct.pack("ii", 1, 0))
+                self.close_connection = True
+                self.connection.close()
+                return
+            status, headers, body = answer
+            payload = json.dumps(body).encode()
+            self.send_response(status)
+            for name, value in headers.items():
+                self.send_header(name, value)
+            self.send_header("Content-Type", "application/json")
+            self.send_header("Content-Length", str(len(payload)))
+            self.end_headers()
+            self.wfile.write(payload)
+
+        def finish(self) -> None:
+            try:
+                super().finish()
+            except OSError:
+                pass  # a reset connection
+
+        def log_message(self, format: str, *args: Any) -> None:
+            pass
+
+    return Handler
+
+
+@contextlib.contextmanager
+def serve_lumina(tls: ssl.SSLContext | None = None) -> Generator[FakeLumina, None, None]:
+    """A FakeLumina on a free local port (over HTTPS with ``tls``); the proxy variables are cleared by conftest."""
+    fake = FakeLumina()
+    httpd = ThreadingHTTPServer(("127.0.0.1", 0), _handler(fake))
+    if tls is not None:
+        httpd.socket = tls.wrap_socket(httpd.socket, server_side=True)
+    fake.url = f"{'https' if tls else 'http'}://127.0.0.1:{httpd.server_port}"
+    thread = threading.Thread(target=httpd.serve_forever, args=(0.05,), daemon=True)
+    thread.start()
+    try:
+        yield fake
+    finally:
+        httpd.shutdown()
+        httpd.server_close()
 
 
 @pytest.fixture
-def lumina(monkeypatch: pytest.MonkeyPatch) -> FakeLumina:
-    """No test reaches a real server (one may be listening on SERVER's port); retries are instant."""
-    fake = FakeLumina()
-
-    def client(_transport: object, ca_cert: Path | None = None, timeout: object = None) -> httpx.Client:
-        fake.ca_certs.append(ca_cert)
-        return httpx.Client(transport=httpx.MockTransport(fake.handle), follow_redirects=False)
-
-    monkeypatch.setattr("hcli.lib.packs.server.lumina_client", client)
-    monkeypatch.setattr("hcli.lib.packs.lumina.importer.lumina_client", client)
-    # Only the importer's clock: patching time.sleep itself would reach every thread.
-    monkeypatch.setattr("hcli.lib.packs.lumina.importer.time", SimpleNamespace(sleep=lambda _seconds: None))
-    return fake
+def lumina() -> Generator[FakeLumina, None, None]:
+    """A fake Lumina server for ida-packs' server check and pushes."""
+    with serve_lumina() as fake:
+        yield fake
 
 
 @pytest.fixture
@@ -344,17 +447,17 @@ def push_repo(cache_root: Path, monkeypatch: pytest.MonkeyPatch, lumina: FakeLum
     return backend
 
 
-def _invoke(*args: str, env: dict[str, str] | None = None) -> Any:
+def _invoke(*args: str, env: dict[str, str] | None = None) -> Result:
     return CliRunner().invoke(packs, list(args), env=env, catch_exceptions=False)
 
 
 def test_push_pushes_each_pack_and_records_state(push_repo: FakeBackend, lumina: FakeLumina) -> None:
     result = _invoke(
-        "lumina", "push", "msvc/windows-all-x8*", "--server", SERVER + "/", "--json", env={API_KEY_ENV: KEY}
+        "lumina", "push", "msvc/windows-all-x8*", "--server", lumina.url + "/", "--json", env={API_KEY_ENV: KEY}
     )
     assert result.exit_code == 0, result.output
     output = json.loads(result.output)
-    assert output["server"] == SERVER
+    assert output["server"] == lumina.url
     assert "uploader" not in output
     assert [(p["address"], p["source"]) for p in output["packs"]] == [
         ("msvc/windows-all-x86", "temp"),
@@ -369,14 +472,14 @@ def test_push_pushes_each_pack_and_records_state(push_repo: FakeBackend, lumina:
     assert all(len(push["funcs"]) == ROWS_PER_PACK for push in lumina.pushes)
     assert KEY not in result.output
 
-    state = load_state(parse_server(SERVER))
+    state = load_state(parse_server(lumina.url))
     assert set(state.packs) == {"msvc/windows-all-x86", "msvc/windows-all-x86_64"}
     assert state.packs["msvc/windows-all-x86"].totals.added == ROWS_PER_PACK
     assert not cached_pack_path(_pack("x86")).exists()  # temp download, not kept
 
 
 def test_sync_pushes_what_is_missing_then_is_up_to_date(push_repo: FakeBackend, lumina: FakeLumina) -> None:
-    env = {API_KEY_ENV: KEY, "HCLI_LUMINA_SERVER": SERVER}
+    env = {API_KEY_ENV: KEY, "HCLI_LUMINA_SERVER": lumina.url}
     assert _invoke("lumina", "push", "msvc/windows-all-x86", "--keep", env=env).exit_code == 0
 
     dry = json.loads(_invoke("lumina", "sync", "--dry-run", "--json", env=env).output)
@@ -390,7 +493,7 @@ def test_sync_pushes_what_is_missing_then_is_up_to_date(push_repo: FakeBackend, 
 
     human = _invoke("lumina", "sync", env=env)
     assert human.exit_code == 0, human.output
-    assert "SERVER HAS is what this machine recorded pushing to 127.0.0.1:18080" in human.output
+    assert f"SERVER HAS is what this machine recorded pushing to {lumina.host}" in human.output
     # The table shows labels; --json the slugs.
     assert "up to date" in human.output and "up_to_date" not in human.output
     assert (
@@ -406,40 +509,45 @@ def test_sync_pushes_what_is_missing_then_is_up_to_date(push_repo: FakeBackend, 
 
 
 def test_sync_upgrades_a_pack_recorded_with_other_bytes(push_repo: FakeBackend, lumina: FakeLumina) -> None:
-    server = parse_server(SERVER)
+    server = parse_server(lumina.url)
     pack = _pack("arm64")
     record_push(server, _record(pack.address, "d" * 64, revision=1))
     result = json.loads(
-        _invoke("lumina", "sync", "--arch", "arm64", "--json", "--server", SERVER, env={API_KEY_ENV: KEY}).output
+        _invoke("lumina", "sync", "--arch", "arm64", "--json", "--server", lumina.url, env={API_KEY_ENV: KEY}).output
     )
     assert [(item["server_has"], item["action"]) for item in result["plan"]] == [(1, "upgrade")]
     assert load_state(server).packs[pack.address].sha256 == pack.sha256
 
 
-def test_push_maps_a_refusal_and_keeps_earlier_packs(push_repo: FakeBackend, lumina: FakeLumina) -> None:
-    lumina.push_status["lib-x86"] = 401
-    result = _invoke("lumina", "push", "msvc/windows-all-x86", "--server", SERVER, "--json", env={API_KEY_ENV: KEY})
+@pytest.mark.parametrize(
+    ("status", "kind", "words"),
+    [(401, "access_denied", "HTTP 401 Unauthorized"), (400, "server_refused", "HTTP 400 Bad Request")],
+)
+def test_push_maps_a_refusal_and_keeps_earlier_packs(
+    push_repo: FakeBackend, lumina: FakeLumina, status: int, kind: str, words: str
+) -> None:
+    lumina.push_status["lib-x86"] = status
+    result = _invoke("lumina", "push", "msvc/windows-all-x86", "--server", lumina.url, "--json", env={API_KEY_ENV: KEY})
     assert result.exit_code == 1
     error = json.loads(result.output)
-    assert error["kind"] == "server_refused"
-    assert error["error"].startswith("Could not push msvc/windows-all-x86 r2: push ")
-    assert 'batch rejected with HTTP 401 Unauthorized; body: {"error":"scripted"}' in error["error"]
-    assert error["hint"] == f"check that {API_KEY_ENV} (or --api-key-file) is a valid importer key for this server"
+    assert error["kind"] == kind
+    assert error["error"].startswith("Could not push msvc/windows-all-x86 r2: ")
+    assert f"batch rejected with {words}" in error["error"]
     assert error["completed"]["packs"] == []
-    assert load_state(parse_server(SERVER)).packs == {}
+    assert load_state(parse_server(lumina.url)).packs == {}
 
 
 def test_push_human_output(push_repo: FakeBackend, lumina: FakeLumina) -> None:
-    result = _invoke("lumina", "push", "msvc/windows-all-x86", "--server", SERVER, env={API_KEY_ENV: KEY})
+    result = _invoke("lumina", "push", "msvc/windows-all-x86", "--server", lumina.url, env={API_KEY_ENV: KEY})
     assert result.exit_code == 0, result.output
     assert "• lumina msvc/windows-all-x86 r2: downloaded to temp, sha256 ✓" in result.output
-    assert f"↑ pushing 1,001 functions to {SERVER} …" in result.output
+    assert f"↑ pushing 1,001 functions to {lumina.url} …" in result.output
     assert f"✓ msvc/windows-all-x86 r2: {ROWS_PER_PACK} pushed · {ROWS_PER_PACK} added" in result.output
     assert KEY not in result.output
 
 
 def test_push_without_a_key_fails_before_anything_runs(push_repo: FakeBackend, lumina: FakeLumina) -> None:
-    result = _invoke("lumina", "push", "msvc/windows-all-x86", "--server", SERVER, "--json")
+    result = _invoke("lumina", "push", "msvc/windows-all-x86", "--server", lumina.url, "--json")
     assert result.exit_code == 1
     error = json.loads(result.output)
     assert error["kind"] == "missing_api_key"
@@ -458,7 +566,7 @@ def test_dry_run_downloads_and_pushes_nothing(
     push_repo: FakeBackend, lumina: FakeLumina, isolated_push_env: Path
 ) -> None:
     # No key: a dry run reports it instead of failing.
-    result = _invoke("lumina", "push", "msvc/*", "--server", SERVER, "--dry-run", "--json")
+    result = _invoke("lumina", "push", "msvc/*", "--server", lumina.url, "--dry-run", "--json")
     assert result.exit_code == 0, result.output
     output = json.loads(result.output)
     assert output["dry_run"] is True
@@ -474,7 +582,7 @@ def test_a_pack_that_does_not_match_the_release_pushes_nothing(push_repo: FakeBa
     # The repository serves other bytes than the Release lists: refused before any push.
     key = next(k for k in push_repo.objects if k.endswith("windows-all-x86/pack"))
     push_repo.objects[key] = PAYLOADS["arm64"]
-    result = _invoke("lumina", "push", "msvc/windows-all-x86", "--server", SERVER, "--json", env={API_KEY_ENV: KEY})
+    result = _invoke("lumina", "push", "msvc/windows-all-x86", "--server", lumina.url, "--json", env={API_KEY_ENV: KEY})
     assert result.exit_code == 1
     assert json.loads(result.output)["kind"] == "integrity"
     assert lumina.pushes == []
@@ -482,7 +590,7 @@ def test_a_pack_that_does_not_match_the_release_pushes_nothing(push_repo: FakeBa
 
 def test_ctrl_c_during_a_push_stops_with_the_packs_already_pushed(push_repo: FakeBackend, lumina: FakeLumina) -> None:
     lumina.interrupt_on = "lib-x86"
-    result = _invoke("lumina", "push", "msvc/*", "--server", SERVER, "--json", env={API_KEY_ENV: KEY})
+    result = _invoke("lumina", "push", "msvc/*", "--server", lumina.url, "--json", env={API_KEY_ENV: KEY})
     assert result.exit_code == 1
     error = json.loads(result.output)
     assert error["kind"] == "interrupted"
@@ -531,10 +639,10 @@ def test_list_without_a_server_has_no_pushed_column(push_repo: FakeBackend) -> N
 def test_push_with_bad_state_fails_before_downloading(
     push_repo: FakeBackend, lumina: FakeLumina, monkeypatch: pytest.MonkeyPatch, content: str, message: str
 ) -> None:
-    path = state_path(parse_server(SERVER))
+    path = state_path(parse_server(lumina.url))
     path.parent.mkdir(parents=True)
     path.write_text(content, encoding="utf-8")
-    result = _invoke("lumina", "push", "msvc/*", "--server", SERVER, "--json", env={API_KEY_ENV: KEY})
+    result = _invoke("lumina", "push", "msvc/*", "--server", lumina.url, "--json", env={API_KEY_ENV: KEY})
     assert result.exit_code == 1
     error = json.loads(result.output)
     assert error["kind"] == "invalid_state" and message in error["error"]
@@ -550,7 +658,7 @@ def test_push_with_bad_state_fails_before_downloading(
         (403, {}, "access_denied", "valid importer key"),
         (404, {}, "invalid_server", "/api/metadata is appended"),
         (301, {"Location": "https://127.0.0.1:18080/"}, "invalid_server", "redirects are not followed"),
-        (503, {}, "transient", "server is up"),
+        (503, {}, "transient", "Lumina server is running"),
         (400, {}, "server_refused", "next-gen Lumina server"),
     ],
 )
@@ -564,26 +672,65 @@ def test_push_checks_the_key_before_downloading(
     hint_part: str,
 ) -> None:
     lumina.status, lumina.headers = status, headers
-    result = _invoke("lumina", "push", "msvc/*", "--server", SERVER, "--json", env={API_KEY_ENV: KEY})
+    result = _invoke("lumina", "push", "msvc/*", "--server", lumina.url, "--json", env={API_KEY_ENV: KEY})
     assert result.exit_code == 1
     error = json.loads(result.output)
     assert (error["kind"], f"HTTP {status}" in error["error"]) == (kind, True)
     assert hint_part in error["hint"]
     assert KEY not in result.output
     assert push_repo.reads == ["lumina/release"]
-    assert [request.url.path for request in lumina.requests] == ["/api/metadata/lookup"]
+    assert [request.path for request in lumina.requests] == ["/api/metadata/lookup"]
     if status == 301:
-        assert "redirect to https://127.0.0.1:18080/" in error["error"]
+        assert "Location: https://127.0.0.1:18080/" in error["error"]  # the scripted Location
+
+
+def test_a_wrong_key_is_refused_before_downloading(push_repo: FakeBackend, lumina: FakeLumina) -> None:
+    result = _invoke("lumina", "push", "msvc/*", "--server", lumina.url, "--json", env={API_KEY_ENV: "hrlu_wrong"})
+    assert result.exit_code == 1
+    error = json.loads(result.output)
+    assert error["kind"] == "access_denied" and "HTTP 401" in error["error"]
+    assert error["hint"] == "check that LUMINA_API_KEY (or --api-key-file) is a valid importer key for this server"
+    assert push_repo.reads == ["lumina/release"]
+    assert [request.path for request in lumina.requests] == ["/api/metadata/lookup"]
+
+
+def test_a_server_that_is_not_lumina_is_refused_before_downloading(push_repo: FakeBackend, lumina: FakeLumina) -> None:
+    lumina.lookup_body = {"results": ""}
+    result = _invoke("lumina", "push", "msvc/*", "--server", lumina.url, "--json", env={API_KEY_ENV: KEY})
+    assert result.exit_code == 1
+    error = json.loads(result.output)
+    assert error["kind"] == "invalid_server"
+    assert error["hint"].startswith(f"check that --server / HCLI_LUMINA_SERVER ({lumina.url})")
+    assert push_repo.reads == ["lumina/release"]
+    assert [request.path for request in lumina.requests] == ["/api/metadata/lookup"]
+
+
+def test_a_tls_handshake_with_a_plain_http_server_is_a_tls_error(push_repo: FakeBackend, lumina: FakeLumina) -> None:
+    server = lumina.url.replace("http://", "https://", 1)
+    result = _invoke("lumina", "push", "msvc/*", "--server", server, "--json", env={API_KEY_ENV: KEY})
+    assert result.exit_code == 1
+    error = json.loads(result.output)
+    assert error["kind"] == "tls"
+    # Not a certificate problem: the hint points at the scheme and port, not at --ca-cert.
+    assert "check the scheme and port" in error["hint"] and "--ca-cert" not in error["hint"]
+    assert push_repo.reads == ["lumina/release"]
+    assert lumina.requests == []
 
 
 def test_push_key_check_network_failure(
     push_repo: FakeBackend, lumina: FakeLumina, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    lumina.error = httpx.ConnectError("connection refused")
-    result = _invoke("lumina", "push", "msvc/windows-all-x86", "--server", SERVER, "--json", env={API_KEY_ENV: KEY})
+    # A port nothing listens on: the probe's connection is refused.
+    with socket.socket() as probe:
+        probe.bind(("127.0.0.1", 0))
+        closed = f"127.0.0.1:{probe.getsockname()[1]}"
+    result = _invoke(
+        "lumina", "push", "msvc/windows-all-x86", "--server", f"http://{closed}", "--json", env={API_KEY_ENV: KEY}
+    )
     error = json.loads(result.output)
-    assert error["kind"] == "network"
-    assert "cannot reach 127.0.0.1:18080" in error["error"]
+    assert error["kind"] == "transient"
+    assert f"{closed}/api/metadata/lookup" in error["error"]
+    assert error["hint"].startswith("check that the Lumina server is running")
     assert push_repo.reads == ["lumina/release"]
 
 
@@ -592,26 +739,44 @@ def test_push_with_only_an_api_key_file(push_repo: FakeBackend, lumina: FakeLumi
     key_file.write_text(KEY + "\n", encoding="utf-8")
     key_file.chmod(0o600)
     result = _invoke(
-        "lumina", "push", "msvc/windows-all-x86", "--server", SERVER, "--api-key-file", str(key_file), "--json"
+        "lumina", "push", "msvc/windows-all-x86", "--server", lumina.url, "--api-key-file", str(key_file), "--json"
     )
     assert result.exit_code == 0, result.output
     # FakeLumina checks the Bearer key on the probe and on the push.
-    assert [request.url.path for request in lumina.requests] == ["/api/metadata/lookup", "/api/metadata"]
+    assert [request.path for request in lumina.requests] == ["/api/metadata/lookup", "/api/metadata"]
     assert json.loads(result.output)["packs"][0]["address"] == "msvc/windows-all-x86"
 
 
-def test_ca_cert_env_reaches_the_probe_and_the_push(push_repo: FakeBackend, lumina: FakeLumina, tmp_path: Path) -> None:
-    ca = tmp_path / "ca.pem"
-    ca.write_text("pem", encoding="utf-8")
+def test_ca_cert_env_reaches_the_check_and_the_push(
+    push_repo: FakeBackend, lumina: FakeLumina, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import certifi
+
+    # Any PEM bundle: the server is plain http, so it is loaded but never needed.
+    ca = Path(certifi.where())
+    probe_cas: list[object] = []
+    push_cas: list[object] = []
+    real_check, real_push = ida_lumina.check_server, ida_lumina.push_packs
+
+    def check(*args: Any, **kwargs: Any) -> None:
+        probe_cas.append(kwargs["ca_cert"])
+        real_check(*args, **kwargs)
+
+    def push(*args: Any, **kwargs: Any) -> Any:
+        push_cas.append(kwargs["ca_cert"])
+        return real_push(*args, **kwargs)
+
+    monkeypatch.setattr(ida_lumina, "check_server", check)
+    monkeypatch.setattr(ida_lumina, "push_packs", push)
     env = {API_KEY_ENV: KEY, "HCLI_LUMINA_CA_CERT": str(ca)}
-    result = _invoke("lumina", "push", "msvc/windows-all-x86", "--server", SERVER, "--json", env=env)
+    result = _invoke("lumina", "push", "msvc/windows-all-x86", "--server", lumina.url, "--json", env=env)
     assert result.exit_code == 0, result.output
-    assert lumina.ca_certs == [ca, ca]
+    assert (probe_cas, push_cas) == ([ca], [ca])
 
 
 def test_dry_run_sends_no_key_check(push_repo: FakeBackend, lumina: FakeLumina) -> None:
     lumina.status = 401
-    result = _invoke("lumina", "push", "msvc/*", "--server", SERVER, "--dry-run", "--json", env={API_KEY_ENV: KEY})
+    result = _invoke("lumina", "push", "msvc/*", "--server", lumina.url, "--dry-run", "--json", env={API_KEY_ENV: KEY})
     assert result.exit_code == 0, result.output
     assert lumina.requests == []
 
@@ -626,7 +791,7 @@ def test_state_write_failure_after_a_push_warns_and_continues(
         raise LocalIOError("write", tmp_path / "state.json", PermissionError(13, "Permission denied"))
 
     monkeypatch.setattr(importlib.import_module("hcli.commands.packs.push"), "record_push", unwritable)
-    result = _invoke("lumina", "push", "msvc/windows-all-x8*", "--server", SERVER, "--json", env={API_KEY_ENV: KEY})
+    result = _invoke("lumina", "push", "msvc/windows-all-x8*", "--server", lumina.url, "--json", env={API_KEY_ENV: KEY})
     assert result.exit_code == 0, result.output
     output = json.loads(result.output)
     assert [entry["recorded"] for entry in output["packs"]] == [False, False]
@@ -634,7 +799,7 @@ def test_state_write_failure_after_a_push_warns_and_continues(
     warning = output["packs"][0]["warnings"][-1]
     assert warning.startswith("pushed, but not recorded for sync") and "Permission denied" in warning
 
-    human = _invoke("lumina", "push", "msvc/windows-all-x86", "--server", SERVER, env={API_KEY_ENV: KEY})
+    human = _invoke("lumina", "push", "msvc/windows-all-x86", "--server", lumina.url, env={API_KEY_ENV: KEY})
     assert human.exit_code == 0, human.output
     assert f"✓ msvc/windows-all-x86 r2: {ROWS_PER_PACK} pushed" in human.output
     assert "! msvc/windows-all-x86 r2: pushed, but not recorded for sync" in human.output
@@ -644,23 +809,23 @@ def test_state_write_failure_after_a_push_warns_and_continues(
 def test_failure_mid_run_reports_the_packs_already_pushed(
     push_repo: FakeBackend, lumina: FakeLumina, command: str
 ) -> None:
-    lumina.push_status["lib-x86_64"] = 503  # persists through the retries: transient
+    lumina.reset_on.add("lib-x86_64")  # a transport failure: transient, not retried
     args = ["lumina", "push", "msvc/*"] if command == "push" else ["lumina", "sync"]
-    result = _invoke(*args, "--server", SERVER, "--json", env={API_KEY_ENV: KEY})
+    result = _invoke(*args, "--server", lumina.url, "--json", env={API_KEY_ENV: KEY})
     assert result.exit_code == 1
     error = json.loads(result.output)
     assert error["kind"] == "transient"
-    assert "batch exhausted retries after HTTP 503 Service Unavailable" in error["error"]
+    assert error["hint"] == "re-run to push it (pushes are idempotent)"
     completed = error["completed"]
     assert [entry["address"] for entry in completed["packs"]] == ["msvc/windows-all-arm64", "msvc/windows-all-x86"]
     assert completed["total"]["pushed"] == 2 * ROWS_PER_PACK
-    assert set(load_state(parse_server(SERVER)).packs) == {"msvc/windows-all-arm64", "msvc/windows-all-x86"}
+    assert set(load_state(parse_server(lumina.url)).packs) == {"msvc/windows-all-arm64", "msvc/windows-all-x86"}
 
-    human = _invoke(*args, "--server", SERVER, env={API_KEY_ENV: KEY})
+    human = _invoke(*args, "--server", lumina.url, env={API_KEY_ENV: KEY})
     assert human.exit_code == 1
     if command == "push":
         assert f"✓ msvc/windows-all-arm64 r2: {ROWS_PER_PACK} pushed" in human.output
-    assert "✗ Could not push msvc/windows-all-x86_64 r2: push " in human.output
+    assert "✗ Could not push msvc/windows-all-x86_64 r2: " in human.output
 
 
 # dry run: no side effects
@@ -743,27 +908,475 @@ def test_tls_failure_hints_the_ca_bundle() -> None:
 def test_refused_key_on_an_api_path_hints_the_base_url(push_repo: FakeBackend, lumina: FakeLumina) -> None:
     # The server answers unknown /api/metadata/... paths with 403 "admin privilege required".
     lumina.status = 403
-    result = _invoke("lumina", "push", "msvc/*", "--server", SERVER + "/api/metadata", "--json", env={API_KEY_ENV: KEY})
+    result = _invoke(
+        "lumina", "push", "msvc/*", "--server", lumina.url + "/api/metadata", "--json", env={API_KEY_ENV: KEY}
+    )
     error = json.loads(result.output)
-    assert error["error"] == "The Lumina server refused the API key (HTTP 403: admin privilege required)."
-    assert error["hint"].startswith("check that --server / HCLI_LUMINA_SERVER (http://127.0.0.1:18080/api/metadata)")
+    assert error["kind"] == "access_denied"
+    assert "returned HTTP 403 Forbidden" in error["error"] and "admin privilege required" in error["error"]
+    assert error["hint"].startswith(f"check that --server / HCLI_LUMINA_SERVER ({lumina.url}/api/metadata)")
     assert error["hint"].endswith(
         "otherwise check that LUMINA_API_KEY (or --api-key-file) is a valid importer key for this server"
     )
-    assert lumina.requests[0].url.path == "/api/metadata/api/metadata/lookup"
+    assert lumina.requests[0].path == "/api/metadata/api/metadata/lookup"
 
 
-def test_a_local_failure_during_the_import_keeps_its_kind(
+def test_a_local_failure_during_the_push_keeps_its_kind(
     push_repo: FakeBackend, lumina: FakeLumina, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
     # Errors are not rebuilt from their class (LocalIOError takes other arguments): context is added in place.
-    def full_disk(*_args: object, **_kwargs: object) -> None:
-        raise LocalIOError("write", tmp_path / "spill", OSError(28, "No space left on device"))
+    def full_disk(dest: Path, _data: bytes) -> None:
+        raise LocalIOError("write", dest, OSError(28, "No space left on device"))
 
-    monkeypatch.setattr(importlib.import_module("hcli.commands.packs.push"), "import_pack", full_disk)
-    result = _invoke("lumina", "push", "msvc/windows-all-x86", "--server", SERVER, "--json", env={API_KEY_ENV: KEY})
+    # Writing the Release entry ida-packs verifies the pack against.
+    monkeypatch.setattr(importlib.import_module("hcli.commands.packs.push"), "write_atomic", full_disk)
+    result = _invoke("lumina", "push", "msvc/windows-all-x86", "--server", lumina.url, "--json", env={API_KEY_ENV: KEY})
     assert result.exit_code == 1
     error = json.loads(result.output)
     assert error["kind"] == "local_io"
     assert error["error"].startswith("Could not push msvc/windows-all-x86 r2: Could not write ")
     assert "No space left on device" in error["error"] and "close any program" in error["hint"]
+    assert lumina.pushes == []
+
+
+# TLS: ida-packs' check refuses an untrusted certificate before any download
+
+
+@pytest.fixture(scope="module")
+def tls_files(tmp_path_factory: pytest.TempPathFactory) -> tuple[Path, ssl.SSLContext]:
+    """A throwaway CA (its PEM) and a server context with a certificate it issued for 127.0.0.1 (needs openssl)."""
+    if shutil.which("openssl") is None:
+        pytest.skip("openssl is not installed")
+    folder = tmp_path_factory.mktemp("tls")
+    (folder / "ca.cnf").write_text(
+        "[req]\ndistinguished_name = dn\nprompt = no\nx509_extensions = ext\n[dn]\nCN = hcli test CA\n"
+        "[ext]\nbasicConstraints = critical, CA:TRUE\nkeyUsage = critical, keyCertSign, cRLSign\n"
+        "subjectKeyIdentifier = hash\n",
+        encoding="utf-8",
+    )
+    (folder / "leaf.cnf").write_text(
+        "[req]\ndistinguished_name = dn\nprompt = no\n[dn]\nCN = 127.0.0.1\n"
+        "[ext]\nsubjectAltName = IP:127.0.0.1\nbasicConstraints = CA:FALSE\n"
+        "keyUsage = digitalSignature, keyEncipherment\nextendedKeyUsage = serverAuth\n",
+        encoding="utf-8",
+    )
+    for command in (
+        "req -x509 -newkey rsa:2048 -nodes -days 2 -keyout ca.key -out ca.pem -config ca.cnf",
+        "req -newkey rsa:2048 -nodes -keyout leaf.key -out leaf.csr -config leaf.cnf",
+        (
+            "x509 -req -in leaf.csr -CA ca.pem -CAkey ca.key -CAcreateserial -days 2 -out leaf.pem "
+            "-extfile leaf.cnf -extensions ext"
+        ),
+    ):
+        subprocess.run(["openssl", *command.split()], cwd=folder, check=True, capture_output=True)
+    context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+    context.load_cert_chain(folder / "leaf.pem", folder / "leaf.key")
+    return folder / "ca.pem", context
+
+
+@pytest.fixture
+def tls_lumina(
+    tls_files: tuple[Path, ssl.SSLContext], monkeypatch: pytest.MonkeyPatch
+) -> Generator[FakeLumina, None, None]:
+    # The native client trusts SSL_CERT_FILE/SSL_CERT_DIR instead of the system store: neither may name the CA.
+    monkeypatch.delenv("SSL_CERT_FILE", raising=False)
+    monkeypatch.delenv("SSL_CERT_DIR", raising=False)
+    with serve_lumina(tls_files[1]) as fake:
+        yield fake
+
+
+def test_an_untrusted_certificate_is_refused_before_downloading(
+    push_repo: FakeBackend, tls_lumina: FakeLumina, tls_files: tuple[Path, ssl.SSLContext]
+) -> None:
+    result = _invoke("lumina", "push", "msvc/*", "--server", tls_lumina.url, "--json", env={API_KEY_ENV: KEY})
+    assert result.exit_code == 1
+    error = json.loads(result.output)
+    assert error["kind"] == "tls"
+    assert "--ca-cert" in error["hint"] and CA_CERT_ENV in error["hint"]
+    assert push_repo.reads == ["lumina/release"]
+    assert tls_lumina.requests == []  # refused in the handshake
+
+    trusted = _invoke(
+        "lumina",
+        "push",
+        "msvc/windows-all-x86",
+        "--server",
+        tls_lumina.url,
+        "--ca-cert",
+        str(tls_files[0]),
+        "--json",
+        env={API_KEY_ENV: KEY},
+    )
+    assert trusted.exit_code == 0, trusted.output
+    assert [request.path for request in tls_lumina.requests] == ["/api/metadata/lookup", "/api/metadata"]
+    assert not any("plain http" in w for w in json.loads(trusted.output)["packs"][0]["warnings"])
+
+
+def test_a_ca_bundle_without_certificates_hints_the_ca_option(
+    push_repo: FakeBackend, lumina: FakeLumina, tmp_path: Path
+) -> None:
+    junk = tmp_path / "junk.pem"
+    junk.write_text("not a certificate\n", encoding="utf-8")
+    result = _invoke(
+        "lumina", "push", "msvc/*", "--server", lumina.url, "--ca-cert", str(junk), "--json", env={API_KEY_ENV: KEY}
+    )
+    assert result.exit_code == 1
+    error = json.loads(result.output)
+    assert error["kind"] == "uploader_config"
+    assert f"CA bundle {junk} holds no certificates" in error["error"]
+    assert error["hint"] == f"point --ca-cert / {CA_CERT_ENV} at a PEM file of CA certificates"
+    assert push_repo.reads == ["lumina/release"]
+    assert lumina.requests == []
+
+
+@pytest.mark.parametrize("retry_hint", ["check hint", RERUN_HINT])
+def test_a_hintless_usage_failure_naming_the_ca_bundle_hints_the_ca_option(retry_hint: str) -> None:
+    # The same mapping for the server check and for a push.
+    ca_cert = Path("/etc/lumina/ca.pem")
+    report = ida_lumina.Report(False, [], _no_totals())
+    error = ida_packs.PackError("usage", f"CA bundle {ca_cert} holds no certificates", None, 1, report)  # type: ignore[arg-type]
+    mapped = pack_error(error, parse_server(SERVER), retry_hint, ca_cert)
+    assert (mapped.kind, mapped.hint) == (
+        "uploader_config",
+        f"point --ca-cert / {CA_CERT_ENV} at a PEM file of CA certificates",
+    )
+    # A usage failure about something else gets no CA advice.
+    other = ida_packs.PackError("usage", "read pack /tmp/x.tar.zst: denied", None, 1, report)  # type: ignore[arg-type]
+    assert pack_error(other, parse_server(SERVER), retry_hint, ca_cert).hint is None
+    assert pack_error(error, parse_server(SERVER), retry_hint).hint is None
+
+
+# doctor's key check: ida-packs' check_server, as push runs it
+
+
+def _ready_transport() -> httpx.MockTransport:
+    """doctor's readiness probe (httpx) answers ready; the key check goes to the real FakeLumina."""
+    return httpx.MockTransport(lambda request: httpx.Response(200, json={"ready": True, "db": "up"}))
+
+
+@pytest.mark.parametrize(
+    ("key", "status", "kind"), [(KEY, Status.OK, None), ("hrlu_wrong", Status.FAIL, "access_denied")]
+)
+def test_doctor_checks_the_key_with_ida_packs(
+    lumina: FakeLumina, monkeypatch: pytest.MonkeyPatch, key: str, status: Status, kind: str | None
+) -> None:
+    monkeypatch.setenv("HCLI_LUMINA_SERVER", lumina.url)
+    monkeypatch.setenv(API_KEY_ENV, key)
+    checks = {check.name: check for check in _doctor_check_server(_ready_transport())}
+    assert checks["lumina server"].status is Status.OK
+    assert (checks["lumina api key"].status, checks["lumina api key"].kind) == (status, kind)
+    if status is Status.OK:
+        assert checks["lumina api key"].detail == f"{API_KEY_ENV} accepted (read-only lookup)"
+    # ida-packs' lookup (no patterns), not hcli's httpx one (a probe pattern).
+    assert [(r.path, r.body) for r in lumina.requests] == [("/api/metadata/lookup", {"patterns": []})]
+
+
+def test_doctor_reports_ida_packs_that_cannot_load(lumina: FakeLumina, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("HCLI_LUMINA_SERVER", lumina.url)
+    monkeypatch.setenv(API_KEY_ENV, KEY)
+    _failing_import(monkeypatch, ImportError("dlopen failed"))
+    checks = {check.name: check for check in _doctor_check_server(_ready_transport())}
+    assert (checks["lumina api key"].status, checks["lumina api key"].kind) == (Status.FAIL, "uploader_config")
+    assert lumina.requests == []
+
+
+# the API key file's permissions
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="POSIX permissions")
+@pytest.mark.parametrize(("mode", "warns"), [(0o600, False), (0o644, True)])
+def test_a_group_or_world_readable_key_file_warns(
+    push_repo: FakeBackend, lumina: FakeLumina, tmp_path: Path, mode: int, warns: bool
+) -> None:
+    key_file = tmp_path / "key"
+    key_file.write_text(f"\n  {KEY}\n", encoding="utf-8")
+    key_file.chmod(mode)
+    args = ["lumina", "push", "msvc/windows-all-x8*", "--server", lumina.url, "--api-key-file", str(key_file)]
+    result = _invoke(*args, "--json")
+    assert result.exit_code == 0, result.output
+    warning = f"API key file {key_file} has mode 644; other users can read it (chmod 600 it)"
+    output = json.loads(result.output)
+    # Once for the run, not once per pack.
+    assert output["warnings"] == ([warning] if warns else [])
+    assert len(output["packs"]) == 2
+    assert not any("other users can read it" in w for pack in output["packs"] for w in pack["warnings"])
+    assert lumina.requests[-1].authorization == f"Bearer {KEY}"  # trimmed
+
+    human = _invoke(*args)
+    assert human.exit_code == 0, human.output
+    assert human.output.count("other users can read it") == (1 if warns else 0)
+    if warns:
+        # Printed after the key check, before the first download.
+        assert human.output.index("other users can read it") < human.output.index("msvc/windows-all-x86 r")
+
+
+# ida-packs missing, unloadable, or not built for this platform
+
+
+def _failing_import(monkeypatch: pytest.MonkeyPatch, error: ImportError) -> None:
+    """``import ida_packs.lumina`` raises ``error``."""
+    real_import = builtins.__import__
+
+    def fake_import(name: str, *args: Any, **kwargs: Any) -> Any:
+        if name == "ida_packs.lumina":
+            raise error
+        return real_import(name, *args, **kwargs)
+
+    monkeypatch.setattr(builtins, "__import__", fake_import)
+
+
+@pytest.mark.parametrize(
+    ("environment", "supported"),
+    [
+        ({"sys_platform": "linux", "platform_machine": "x86_64"}, True),
+        ({"sys_platform": "linux", "platform_machine": "aarch64"}, True),
+        ({"sys_platform": "darwin", "platform_machine": "arm64"}, True),
+        ({"sys_platform": "darwin", "platform_machine": "x86_64"}, True),
+        ({"sys_platform": "win32", "platform_machine": "AMD64"}, True),
+        ({"sys_platform": "win32", "platform_machine": "ARM64"}, True),
+        ({"sys_platform": "linux", "platform_machine": "riscv64"}, False),
+        ({"sys_platform": "win32", "platform_machine": "x86"}, False),
+        ({"sys_platform": "freebsd14", "platform_machine": "amd64"}, False),
+    ],
+)
+def test_ida_packs_platform_follows_the_dependency_marker(environment: dict[str, str], supported: bool) -> None:
+    assert ida_packs_platform(environment) is supported
+
+
+@pytest.mark.parametrize(("frozen", "hint"), [(False, "`pip install ida-packs`"), (True, "download hcli again")])
+def test_require_ida_packs_when_it_is_not_installed(monkeypatch: pytest.MonkeyPatch, frozen: bool, hint: str) -> None:
+    _failing_import(monkeypatch, ModuleNotFoundError("No module named 'ida_packs'", name="ida_packs"))
+    push_module = importlib.import_module("hcli.commands.packs.push")
+    monkeypatch.setattr(push_module, "is_binary", lambda: frozen)
+    with pytest.raises(PushConfigError) as info:
+        require_ida_packs()
+    assert info.value.message == "Pushing Lumina packs needs the ida-packs package, which is not installed."
+    assert info.value.hint is not None and hint in info.value.hint
+    assert frozen is ("pip" not in info.value.hint)
+
+
+def test_require_ida_packs_on_a_platform_without_it(monkeypatch: pytest.MonkeyPatch) -> None:
+    _failing_import(monkeypatch, ModuleNotFoundError("No module named 'ida_packs'", name="ida_packs"))
+    push_module = importlib.import_module("hcli.commands.packs.push")
+    monkeypatch.setattr(push_module, "ida_packs_platform", lambda: False)
+    with pytest.raises(PushConfigError) as info:
+        require_ida_packs()
+    assert "is not available on this platform" in info.value.message
+    assert info.value.hint is not None and "pip" not in info.value.hint
+
+
+@pytest.mark.parametrize(
+    "error",
+    [
+        ImportError("dlopen(_native.abi3.so): symbol not found"),
+        # A missing piece of ida-packs, not ida-packs itself.
+        ModuleNotFoundError("No module named 'ida_packs._native'", name="ida_packs._native"),
+    ],
+)
+def test_require_ida_packs_when_it_cannot_load(monkeypatch: pytest.MonkeyPatch, error: ImportError) -> None:
+    _failing_import(monkeypatch, error)
+    # Even where it has no build: it is there, so the failure is the load.
+    monkeypatch.setattr(importlib.import_module("hcli.commands.packs.push"), "ida_packs_platform", lambda: False)
+    with pytest.raises(PushConfigError) as info:
+        require_ida_packs()
+    assert info.value.message.startswith("Pushing Lumina packs needs the ida-packs package, which could not be loaded")
+    assert str(error) in info.value.message
+
+
+def test_push_without_ida_packs_fails_before_anything_runs(
+    push_repo: FakeBackend, lumina: FakeLumina, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _failing_import(monkeypatch, ModuleNotFoundError("No module named 'ida_packs'", name="ida_packs"))
+    result = _invoke("lumina", "push", "msvc/*", "--server", lumina.url, "--json", env={API_KEY_ENV: KEY})
+    assert result.exit_code == 1
+    assert json.loads(result.output)["kind"] == "uploader_config"
+    assert push_repo.reads == ["lumina/release"]
+    assert lumina.requests == []
+
+
+# ida-packs failures as hcli's
+
+
+@pytest.mark.parametrize("kind", typing.get_args(ida_packs.ErrorKind))
+def test_every_ida_packs_failure_class_is_mapped(kind: str) -> None:
+    error = ida_packs.PackError(kind, "it failed", None, 1, ida_lumina.Report(False, [], _no_totals()))  # type: ignore[arg-type]
+    mapped = pack_error(error, parse_server(SERVER), "retry")
+    expected = {
+        "usage": "uploader_config",
+        "verification": "integrity",
+        "refused": "server_refused",
+        "transient": "transient",
+        "cancelled": "interrupted",
+    }
+    assert (mapped.kind, mapped.message) == (expected[kind], "it failed")
+
+
+# The failure class ida-packs gives each hint code, and what hcli makes of it.
+_HINT_CODES: dict[str, tuple[str, str, str]] = {
+    "untrusted_certificate": ("usage", "tls", "--ca-cert"),
+    "tls_handshake": ("transient", "tls", "check the scheme and port"),
+    "not_lumina": ("usage", "invalid_server", "/api/metadata is appended"),
+}
+
+
+def _pack_failure(
+    kind: str, hint: str | None = None, hint_code: str | None = None, status: int | None = None
+) -> ida_packs.PackError:
+    report = ida_lumina.Report(False, [], _no_totals())
+    return ida_packs.PackError(kind, "returned HTTP 401 Unauthorized", hint, 1, report, hint_code, status)  # type: ignore[arg-type]
+
+
+def test_the_hint_code_table_covers_every_hint_code() -> None:
+    assert set(_HINT_CODES) == set(typing.get_args(ida_packs.HintCode))
+
+
+@pytest.mark.parametrize("hint_code", typing.get_args(ida_packs.HintCode))
+def test_every_ida_packs_hint_code_is_mapped(hint_code: str) -> None:
+    kind, expected, hint_part = _HINT_CODES[hint_code]
+    mapped = pack_error(_pack_failure(kind, "ida-packs' own advice", hint_code), parse_server(SERVER), "retry")
+    assert mapped.kind == expected
+    assert mapped.hint is not None and hint_part in mapped.hint and "ida-packs' own advice" not in mapped.hint
+
+
+@pytest.mark.parametrize(
+    ("status", "expected"),
+    [
+        (401, "access_denied"),
+        (403, "access_denied"),
+        (301, "invalid_server"),
+        (302, "invalid_server"),
+        (307, "invalid_server"),
+        (308, "invalid_server"),
+        (404, "invalid_server"),
+        (400, "server_refused"),
+        (413, "server_refused"),
+        # The status comes from the field only: "HTTP 401" in the message alone is not a key problem.
+        (None, "server_refused"),
+    ],
+)
+def test_a_refusal_maps_by_its_status(status: int | None, expected: str) -> None:
+    mapped = pack_error(_pack_failure("refused", "server advice", status=status), parse_server(SERVER), "retry")
+    assert mapped.kind == expected
+    if expected == "server_refused":
+        assert mapped.hint == "server advice"
+
+
+def test_a_transient_failure_with_a_status_stays_transient() -> None:
+    mapped = pack_error(_pack_failure("transient", status=503), parse_server(SERVER), "retry")
+    assert (mapped.kind, mapped.hint) == ("transient", "retry")
+
+
+def test_an_unknown_hint_code_is_a_bug() -> None:
+    with pytest.raises(AssertionError):
+        pack_error(_pack_failure("usage", "advice", "exploded"), parse_server(SERVER), "retry")
+
+
+def test_an_unknown_failure_class_is_a_bug() -> None:
+    error = ida_packs.PackError("exploded", "it failed", None, 1, ida_lumina.Report(False, [], _no_totals()))  # type: ignore[arg-type]
+    with pytest.raises(AssertionError):
+        pack_error(error, parse_server(SERVER), "retry")
+
+
+def _no_totals() -> ida_lumina.Totals:
+    return ida_lumina.Totals(0, 0, 0, 0, 0, 0, 0, 0)
+
+
+@contextlib.contextmanager
+def _raising_progress(error: BaseException) -> Generator[Callable[[], None], None, None]:
+    def advance() -> None:
+        raise error
+
+    yield advance
+
+
+def test_an_error_raised_in_an_event_handler_is_a_pack_failure(
+    push_repo: FakeBackend, lumina: FakeLumina, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    push_module = importlib.import_module("hcli.commands.packs.push")
+    calls: list[int] = []
+
+    def progress(show: bool, description: str, total: int) -> Any:
+        calls.append(total)
+        if len(calls) == 1:
+            return contextlib.nullcontext(None)  # the first pack pushes normally
+        return _raising_progress(RuntimeError("terminal went away"))
+
+    monkeypatch.setattr(push_module, "member_progress", progress)
+    result = _invoke("lumina", "push", "msvc/*", "--server", lumina.url, "--json", env={API_KEY_ENV: KEY})
+    assert result.exit_code == 1
+    error = json.loads(result.output)
+    assert error["kind"] == "repository_error"
+    assert error["error"] == "Could not push msvc/windows-all-x86 r2: RuntimeError: terminal went away"
+    assert [entry["address"] for entry in error["completed"]["packs"]] == ["msvc/windows-all-arm64"]
+
+
+def test_a_panic_in_ida_packs_is_a_pack_failure(
+    push_repo: FakeBackend, lumina: FakeLumina, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # pyo3's PanicException, which no module exports: a BaseException named so in module pyo3_runtime.
+    panic = type("PanicException", (BaseException,), {"__module__": "pyo3_runtime"})
+
+    def push(*args: Any, **kwargs: Any) -> Any:
+        raise panic("index out of bounds")
+
+    monkeypatch.setattr(ida_lumina, "push_packs", push)
+    result = _invoke("lumina", "push", "msvc/windows-all-x86", "--server", lumina.url, "--json", env={API_KEY_ENV: KEY})
+    assert result.exit_code == 1
+    error = json.loads(result.output)
+    assert error["error"] == "Could not push msvc/windows-all-x86 r2: ida-packs failed internally: index out of bounds"
+    assert error["completed"]["packs"] == []
+
+
+def test_other_base_exceptions_pass_through(
+    push_repo: FakeBackend, lumina: FakeLumina, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def push(*args: Any, **kwargs: Any) -> Any:
+        raise SystemExit(3)
+
+    monkeypatch.setattr(ida_lumina, "push_packs", push)
+    result = _invoke("lumina", "push", "msvc/windows-all-x86", "--server", lumina.url, "--json", env={API_KEY_ENV: KEY})
+    # The exit status SystemExit asked for, not a push failure's.
+    assert (result.exit_code, result.output) == (3, "")
+
+
+# Ctrl-C and the progress bar
+
+
+def test_interruptible_restores_the_previous_handler() -> None:
+    def handler(signum: int, frame: Any) -> None:
+        pass
+
+    previous = signal.signal(signal.SIGINT, handler)
+    try:
+        with interruptible():
+            assert signal.getsignal(signal.SIGINT) is signal.default_int_handler
+        assert signal.getsignal(signal.SIGINT) is handler
+        with pytest.raises(RuntimeError), interruptible():
+            raise RuntimeError("push failed")
+        assert signal.getsignal(signal.SIGINT) is handler
+    finally:
+        signal.signal(signal.SIGINT, previous)
+
+
+def test_interruptible_leaves_python_s_handler_for_one_it_cannot_restore(monkeypatch: pytest.MonkeyPatch) -> None:
+    # signal.signal returns None for a handler installed by C code, which Python cannot reinstall.
+    installed: list[object] = []
+    monkeypatch.setattr(signal, "signal", lambda _signum, handler: installed.append(handler))
+    with interruptible():
+        pass
+    assert installed == [signal.default_int_handler, signal.default_int_handler]
+
+
+def test_the_progress_bar_counts_members(
+    push_repo: FakeBackend, lumina: FakeLumina, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("TERM", "xterm-256color")  # conftest's "dumb" turns rich's live display off
+    stream = io.StringIO()
+    terminal = Console(file=stream, force_terminal=True, width=120)
+    monkeypatch.setattr(importlib.import_module("hcli.commands.packs.push"), "stderr_console", terminal)
+    result = _invoke("lumina", "push", "msvc/windows-all-x86", "--server", lumina.url, env={API_KEY_ENV: KEY})
+    assert result.exit_code == 0, result.output
+    # The Release's member count is the total; the pack's one member was pushed.
+    bar = re.sub(r"\x1b\[[0-9;?]*[A-Za-z]", "", stream.getvalue())
+    assert "lumina msvc/windows-all-x86" in bar
+    assert f"1/{_pack('x86').members} members" in bar

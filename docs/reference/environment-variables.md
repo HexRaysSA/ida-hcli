@@ -53,6 +53,8 @@ Furthermore, HCLI reads the following IDA Pro-related environment variables:
 
 HCLI uses the operating system certificate store by default, so a root certificate that your company installs for a TLS-inspecting proxy is trusted automatically.
 
+Lumina pack pushes (`hcli packs lumina push` and `sync`) and the Lumina API key check of `hcli packs doctor` use the TLS stack of the ida-packs library instead. It trusts the operating system certificate store plus the certificates in `--ca-cert` / `HCLI_LUMINA_CA_CERT`. `SSL_CERT_FILE` and `SSL_CERT_DIR` replace the operating system store, and `HCLI_USE_SYSTEM_CERTS` does not apply. It honours `HTTPS_PROXY`, `HTTP_PROXY`, `ALL_PROXY` and `NO_PROXY`, and does not bypass the proxy for loopback addresses: add them to `NO_PROXY` to reach a server on `localhost`.
+
 ## GitHub Integration
 
 HCLI interacts with GitHub during self-updates and reading from the plugin repository.

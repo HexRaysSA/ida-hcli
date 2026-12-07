@@ -5,6 +5,7 @@ from __future__ import annotations
 import os
 from dataclasses import asdict, dataclass
 from enum import Enum
+from pathlib import Path
 from typing import Final
 
 import httpx
@@ -12,6 +13,7 @@ import rich_click as click
 from rich.text import Text
 
 from hcli.commands.packs.common import format_timestamp, json_option, packs_errors, short_snapshot
+from hcli.commands.packs.push import check_lumina_server, ida_packs_platform, require_ida_packs
 from hcli.env import ENV
 from hcli.lib.auth import get_auth_service
 from hcli.lib.commands import async_command
@@ -23,6 +25,7 @@ from hcli.lib.packs.repository import PackRepository, RepoBackend
 from hcli.lib.packs.server import (
     API_KEY_ENV,
     SERVER_ENV,
+    LuminaServer,
     ca_cert_from_env,
     probe_key,
     probe_ready,
@@ -99,10 +102,24 @@ def _check_sig_dir() -> Check:
     return Check(name, Status.OK, f"{root}: exists, writable")
 
 
+def _probe_key(server: LuminaServer, key: str, transport: httpx.BaseTransport | None, ca_cert: Path | None) -> str:
+    """The read-only key check push runs (ida-packs' ``check_server``, with the push's TLS stack).
+
+    hcli's own httpx lookup only where ida-packs has no build; where it has
+    one but cannot load, the check fails as push would.
+    """
+    if not ida_packs_platform():
+        return probe_key(server, key, transport, ca_cert)
+    require_ida_packs()
+    check_lumina_server(server, key, ca_cert)
+    return "accepted (read-only lookup)"
+
+
 def _check_server(transport: httpx.BaseTransport | None) -> list[Check]:
     """``HCLI_LUMINA_SERVER`` readiness and, with ``LUMINA_API_KEY``, a read-only key check.
 
     ``HCLI_LUMINA_CA_CERT`` adds trusted CAs, as ``--ca-cert`` does for push.
+    ``transport`` is the readiness probe's (and the fallback key check's).
     """
     try:
         server = server_from_env()
@@ -123,7 +140,9 @@ def _check_server(transport: httpx.BaseTransport | None) -> list[Check]:
         checks.append(Check("lumina api key", Status.SKIP, f"{API_KEY_ENV} not set"))
         return checks
     try:
-        checks.append(Check("lumina api key", Status.OK, f"{API_KEY_ENV} {probe_key(server, key, transport, ca_cert)}"))
+        checks.append(
+            Check("lumina api key", Status.OK, f"{API_KEY_ENV} {_probe_key(server, key, transport, ca_cert)}")
+        )
     except PacksError as e:
         checks.append(Check.failed("lumina api key", e))
     return checks
