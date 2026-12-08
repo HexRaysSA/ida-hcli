@@ -69,8 +69,29 @@ class TLSVerificationError(Exception):
         self.host = host
 
 
+# Headers that carry hcli credentials (see hcli.lib.auth.get_credential_headers).
+_CREDENTIAL_HEADERS = ("x-api-key", "authorization")
+
+
 class _AsyncClient(httpx.AsyncClient):
-    """httpx client that raises TLSVerificationError for certificate verification failures."""
+    """httpx client that keeps credentials on its base_url origin and raises TLSVerificationError.
+
+    httpx strips Authorization on a cross-origin redirect but forwards any other
+    header, so an x-api-key would follow a redirect to whatever host it names,
+    such as presigned storage. Request hooks run on every redirect hop, so this
+    one removes credentials from any request that leaves the API origin, whether
+    the URL came from a redirect or from a server response.
+    """
+
+    def __init__(self, **kwargs: Any):
+        super().__init__(**kwargs)
+        self.event_hooks["request"].append(self._drop_credentials_off_origin)
+
+    async def _drop_credentials_off_origin(self, request: httpx.Request) -> None:
+        url, api = request.url, self.base_url
+        if (url.scheme, url.host, url.port) != (api.scheme, api.host, api.port):
+            for name in _CREDENTIAL_HEADERS:
+                request.headers.pop(name, None)
 
     async def send(self, request: httpx.Request, **kwargs: Any) -> httpx.Response:
         try:
