@@ -23,6 +23,7 @@
 - Add `hcli extension` as an alias for `hcli plugin`, so `hcli extension install <plugin>` uses the plugin manager
 - `hcli packs lumina push --from PATH` pushes Lumina pack files already on disk, such as the folder `hcli packs lumina get -o` writes, to a private Lumina server. It needs no hcli login and no portal access, so it works on an isolated network
 - The `hcli packs` help texts have examples, and `hcli packs lumina sync --help` explains where sync records what was pushed and when that record is wrong. The FLIRT pack commands are hidden until FLIRT packs are published, and `hcli packs doctor` no longer checks them
+- `hcli packs lumina get` and `push` without PACKS report a usage error that says `'*'` selects every pack, before any login check
 
 ### Fixed
 - `hcli plugin lint` reports a plugin archive whose entry names use backslashes as path separators, which Windows PowerShell 5.1 `Compress-Archive` writes. hcli on Windows installs such an archive, but hcli on Linux and macOS and the plugin repository indexer do not find its plugin files. Before, lint on Linux and macOS reported only a missing entry point, and lint on Windows passed (#480)

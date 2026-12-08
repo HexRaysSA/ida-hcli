@@ -67,6 +67,19 @@ def _invoke(*args: str, env: dict[str, str] | None = None) -> Any:
 # get
 
 
+@pytest.mark.parametrize("command", [["lumina", "get"], ["flirt", "install"]])
+def test_no_packs_is_a_usage_error_naming_every_pack(
+    fake_repo: FakeBackend, monkeypatch: pytest.MonkeyPatch, command: list[str]
+) -> None:
+    # Before the login check, and nothing is read: a bare command does not mean every pack.
+    log_out(monkeypatch)
+    result = CliRunner().invoke(packs, command)
+    assert result.exit_code == 2
+    assert "Missing PACKS" in result.output and "'*' for every pack" in result.output
+    assert "not logged in" not in result.output
+    assert fake_repo.reads == []
+
+
 def test_get_writes_formats_side_by_side(fake_repo: FakeBackend, tmp_path: Path) -> None:
     out = tmp_path / "out"
     for fmt in ("lumina", "flirt"):

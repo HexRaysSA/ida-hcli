@@ -9,7 +9,7 @@ import rich_click as click
 from rich.progress import BarColumn, DownloadColumn, Progress, TextColumn, TimeRemainingColumn, TransferSpeedColumn
 from rich.text import Text
 
-from hcli.commands.packs.common import FORMAT_NAMES, json_option, packs_errors, with_repository
+from hcli.commands.packs.common import FORMAT_NAMES, json_option, packs_errors, required_packs, with_repository
 from hcli.lib.commands import async_command, auth_command
 from hcli.lib.console import console, print_json, stderr_console
 from hcli.lib.packs.errors import InvalidReleaseError
@@ -95,7 +95,7 @@ def get_command(fmt: PackFormat) -> click.Command:
         help=_GET_HELP.format(name=FORMAT_NAMES[fmt], fmt=fmt.value)
         + (_LUMINA_PUSH_NOTE if fmt is PackFormat.LUMINA else ""),
     )
-    @click.argument("packs", nargs=-1, required=True)
+    @click.argument("packs", nargs=-1, metavar="PACKS...", callback=required_packs)
     @click.option(
         "--output-dir",
         "-o",

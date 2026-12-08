@@ -44,7 +44,7 @@ from hcli.commands.packs.acquire import (
     obtain_pack,
     temp_dir,
 )
-from hcli.commands.packs.common import format_mib, json_option, packs_errors
+from hcli.commands.packs.common import EVERY_PACK, format_mib, json_option, packs_errors
 from hcli.env import ENV
 from hcli.lib.commands import AuthCommand, async_command, auth_command
 from hcli.lib.console import console, print_json, stderr_console
@@ -747,7 +747,10 @@ class PushCommand(AuthCommand):
         if packs and sources:
             raise click.UsageError("Pass PACKS or --from, not both.", ctx)
         if not packs and not sources:
-            raise click.UsageError("Pass PACKS (packs from the portal) or --from PATH (pack files on disk).", ctx)
+            raise click.UsageError(
+                f"Pass PACKS (addresses or globs from the portal; {EVERY_PACK}) or --from PATH (pack files on disk).",
+                ctx,
+            )
         return super().invoke(ctx)
 
 
