@@ -127,15 +127,19 @@ def _pack_detail_json(
 
 _SHOW_HELP: Final = """Show a {name} pack's Release entry and contents summary.
 
-    PACK is ``component/platform-group-arch`` (e.g. ``msvc/windows-all-arm64``);
-    globs such as ``'msvc/*-arm64'`` show every match.
+    PACK is an address, component/platform-group-arch, or a glob that shows
+    every match.
+
+    Examples:
+        hcli packs {fmt} show msvc/windows-all-arm64
+        hcli packs {fmt} show 'msvc/*-arm64' --files
     """
 
 
 def show_command(fmt: PackFormat) -> click.Command:
     """``show`` for one format's group (``hcli packs <format> show``)."""
 
-    @auth_command(name="show", help=_SHOW_HELP.format(name=FORMAT_NAMES[fmt]))
+    @auth_command(name="show", help=_SHOW_HELP.format(name=FORMAT_NAMES[fmt], fmt=fmt.value))
     @click.argument("pack")
     @click.option("--files", is_flag=True, default=False, help="Also list every library in the pack.")
     @json_option

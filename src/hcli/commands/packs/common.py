@@ -28,6 +28,8 @@ SHORT_SNAPSHOT_LEN: Final = 8
 SHORT_COMMIT_LEN: Final = 8
 # How help texts and messages name each format.
 FORMAT_NAMES: Final = {PackFormat.LUMINA: "Lumina", PackFormat.FLIRT: "FLIRT"}
+# The formats with published packs: the others' commands are hidden and doctor skips them.
+PUBLISHED_FORMATS: Final = (PackFormat.LUMINA,)
 
 json_option = click.option(
     "--json",

@@ -2,40 +2,52 @@ from __future__ import annotations
 
 import rich_click as click
 
+from hcli.commands.packs.common import PUBLISHED_FORMATS
 from hcli.lib.packs.models import PackFormat
 
 
+# Every packs help page (they inherit it): a blank line after the summary and between
+# paragraphs. Example commands go in lines indented 4 more spaces, which rich-click keeps
+# verbatim; \b blocks would double the gaps.
+@click.rich_config(help_config={"text_paragraph_linebreaks": "\n\n", "padding_helptext_first_line": (0, 0, 1, 0)})
 @click.group()
 def packs() -> None:
-    """Lumina and FLIRT data pack commands.
+    """Lumina data packs: download them from the portal and push them to a private Lumina server.
 
-    The packs come from the portal's `packs` bucket, with hcli's login
-    (`hcli login`, or HCLI_API_KEY with the assets:read scope).
+    Listing and downloading packs needs hcli's login (hcli login, or HCLI_API_KEY
+    with the assets:read scope). Pushing packs already on disk (push --from) does not:
+    it works on an isolated network.
 
-    Each format has its own command group (`lumina`, `flirt`) over its own
-    stable Release; `doctor` checks access to both.
+    doctor checks the whole chain: portal, login, Release, and your Lumina server.
     """
 
 
 @packs.group()
 def lumina() -> None:
-    """Lumina packs: list, inspect, download, and push them to a Lumina server.
+    """Lumina packs: list, inspect, download, and push them to a private Lumina server.
 
-    Packs come from the stable Lumina Release on the portal.
+    Connected machine (hcli login):
+        hcli packs lumina list
+        hcli packs lumina get 'msvc/*' -o packs
+        hcli packs lumina push 'msvc/*'       download and push in one go
+        hcli packs lumina sync                push what the server is missing
 
-    push and sync push packs to a private Lumina server
-    (HCLI_LUMINA_SERVER, key in LUMINA_API_KEY).
+    Isolated network (no login, packs copied from a connected machine):
+        hcli packs lumina push --from packs/
+
+    The server comes from --server or HCLI_LUMINA_SERVER, its API key from
+    LUMINA_API_KEY or --api-key-file.
     """
 
 
-@packs.group()
+@packs.group(hidden=PackFormat.FLIRT not in PUBLISHED_FORMATS)
 def flirt() -> None:
     """FLIRT signature packs: list, inspect, download, and install them for IDA.
 
     Packs come from the stable FLIRT Release on the portal.
 
-    install and sync install packs into an IDA signature folder
-    (IDA's user one, $IDAUSR/sig, unless --sig-dir names another).
+    install and sync install packs into an IDA signature folder (IDA's user
+    one, $IDAUSR/sig, unless --sig-dir names another).
     """
 
 

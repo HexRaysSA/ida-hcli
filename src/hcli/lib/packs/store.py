@@ -26,7 +26,7 @@ from types import TracebackType
 from typing import TYPE_CHECKING, BinaryIO, Final
 
 from hcli.lib.packs.errors import IntegrityError, LocalIOError
-from hcli.lib.packs.models import MetaReceipt, ReleasePack
+from hcli.lib.packs.models import PACK_SUFFIX, MetaReceipt, ReleasePack
 from hcli.lib.util.cache import PACKS_CACHE_KEY, get_cache_directory, get_default_cache_directory
 
 if TYPE_CHECKING:
@@ -50,7 +50,7 @@ def cache_dir(*, create: bool = True) -> Path:
 
 
 def cached_pack_path(pack: ReleasePack, root: Path | None = None) -> Path:
-    return (root or cache_dir()) / f"{pack.sha256}.tar.zst"
+    return (root or cache_dir()) / f"{pack.sha256}{PACK_SUFFIX}"
 
 
 def cached_meta_path(receipt: MetaReceipt, root: Path | None = None) -> Path:

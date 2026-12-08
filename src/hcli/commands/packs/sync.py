@@ -45,8 +45,8 @@ def _render_plan(plan: list[SyncItem], settings: PushSettings) -> None:
         )
     console.print(table)
     note = (
-        f"SERVER HAS is what this machine recorded pushing to {settings.server.host}; "
-        "Lumina servers cannot report pack revisions."
+        f"SERVER HAS is what this machine recorded pushing to {settings.server.host} "
+        f"(in {state_path(settings.server)}); Lumina servers cannot report pack revisions."
     )
     say(settings, (note, "dim"))
 
@@ -82,17 +82,31 @@ async def sync(
     ca_cert: Path | None,
     as_json: bool,
 ) -> None:
-    """Push the stable Lumina packs a server is missing, or has in an older revision.
+    """Push the stable Lumina packs a server is missing, or has in an older build.
 
-    For each Lumina pack in the stable Release (filtered by --component and
-    --arch) the plan shows SERVER HAS, STABLE and ACTION (push, push
-    (upgrade) or up to date), then pushes everything not up to date, as
-    ``push`` does.
+    For each pack in the stable Release (narrowed with --component and --arch)
+    sync shows a plan, SERVER HAS, STABLE and ACTION, then pushes every pack
+    that is not up to date, exactly as 'push' does. Needs hcli's login: on an
+    isolated network, use 'push --from' instead.
 
-    SERVER HAS is what this machine recorded pushing to that server (a
-    Lumina server cannot report which pack revisions it holds); a pack
-    pushed from another machine shows as ``-`` and is pushed again, which
-    is harmless: pushes are idempotent.
+    A Lumina server cannot tell which packs it holds, so SERVER HAS is what this
+    machine recorded pushing to that server URL: each successful 'push' or
+    'sync' (but not 'push --from') records the pack's revision and sha256 in a
+    state file under hcli's config folder (HCLI_PACKS_STATE_DIR overrides it);
+    --json prints its path as state_path. A pack is "up to date" when the
+    recorded sha256 is the stable one, "push (upgrade)" when another build was
+    recorded, and "push" when none was.
+
+    The record can be wrong. A pack pushed from another machine, or under
+    another URL for the same server, shows as "-" and is pushed again, which is
+    harmless (pushes are idempotent) but slower. A server that lost its data
+    (reinstalled, restored from an older backup) still shows "up to date":
+    delete the state file, or push the packs explicitly, to push them again.
+
+    Examples:
+        hcli packs lumina sync --dry-run
+        hcli packs lumina sync --server https://lumina.example.com
+        hcli packs lumina sync --component msvc --arch x86_64
     """
     settings = push_settings(server_url, api_key_file, ca_cert, keep, dry_run, as_json)
     release = await repo.read_release(LUMINA)

@@ -12,7 +12,13 @@ import httpx
 import rich_click as click
 from rich.text import Text
 
-from hcli.commands.packs.common import format_timestamp, json_option, packs_errors, short_snapshot
+from hcli.commands.packs.common import (
+    PUBLISHED_FORMATS,
+    format_timestamp,
+    json_option,
+    packs_errors,
+    short_snapshot,
+)
 from hcli.commands.packs.push import check_lumina_server, ida_packs_platform, require_ida_packs
 from hcli.env import ENV
 from hcli.lib.auth import get_auth_service
@@ -166,7 +172,7 @@ async def _run_checks(
         except PacksError as e:
             checks.append(Check.failed("network", e))
 
-        for fmt in PackFormat:
+        for fmt in PUBLISHED_FORMATS:
             name = f"{fmt.value} release"
             if not credentials_ok:
                 checks.append(Check(name, Status.SKIP, "skipped: no usable credentials"))
@@ -187,7 +193,8 @@ async def _run_checks(
             except PacksError as e:
                 checks.append(Check.failed(name, e))
 
-    checks.append(_check_sig_dir())
+    if PackFormat.FLIRT in PUBLISHED_FORMATS:
+        checks.append(_check_sig_dir())
     checks.extend(_check_server(server_transport))
     return checks
 
@@ -197,12 +204,11 @@ async def _run_checks(
 @packs_errors
 @async_command
 async def doctor(as_json: bool) -> None:
-    """Check access to the packs step by step: portal, login, network, Releases, FLIRT sig dir.
+    """Check access to the packs step by step: portal, login, network, Release, Lumina server.
 
-    With HCLI_LUMINA_SERVER set, also checks the server is ready and (with
-    LUMINA_API_KEY) that it accepts the key, using a read-only lookup;
-    HCLI_LUMINA_CA_CERT trusts a server with a private CA. With
-    Also checks that IDA's signature folder ($IDAUSR/sig) is writable.
+    With HCLI_LUMINA_SERVER set, also checks that the server is ready and, with
+    LUMINA_API_KEY set, that it accepts the key (a read-only lookup).
+    HCLI_LUMINA_CA_CERT adds trusted CAs for a server with a private CA.
 
     Exits non-zero when any check fails (warnings do not count).
     """
