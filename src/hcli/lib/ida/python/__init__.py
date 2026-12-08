@@ -293,7 +293,8 @@ def _may_run_in_virtualenv() -> bool:
         if rc.is_file() and any(marker in rc.read_text(errors="replace") for marker in _VENV_RC_MARKERS):
             stderr_console.print(
                 f"[yellow]warning[/yellow]: {rc} selects a virtualenv, which is deprecated and"
-                " makes hcli run idat to find it. Set $IDAPYTHON_VENV_EXECUTABLE to it instead."
+                " makes hcli run idat to find it. Set $IDAPYTHON_VENV_EXECUTABLE to it instead,"
+                " or activate it in the terminal you start IDA from."
             )
             return True
     except (ValueError, OSError):
