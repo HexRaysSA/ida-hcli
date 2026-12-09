@@ -118,7 +118,7 @@ def _probe_key(server: LuminaServer, key: str, transport: httpx.BaseTransport | 
         return probe_key(server, key, transport, ca_cert)
     require_ida_packs()
     check_lumina_server(server, key, ca_cert)
-    return "accepted (read-only lookup)"
+    return "accepted"
 
 
 def _check_server(transport: httpx.BaseTransport | None) -> list[Check]:
@@ -207,7 +207,7 @@ async def doctor(as_json: bool) -> None:
     """Check access to the packs step by step: portal, login, network, Release, Lumina server.
 
     With HCLI_LUMINA_SERVER set, also checks that the server is ready and, with
-    LUMINA_API_KEY set, that it accepts the key (a read-only lookup).
+    LUMINA_API_KEY set, that it accepts the key.
     HCLI_LUMINA_CA_CERT adds trusted CAs for a server with a private CA.
 
     Exits non-zero when any check fails (warnings do not count).

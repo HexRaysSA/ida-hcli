@@ -331,4 +331,4 @@ def probe_key(
             f"Unexpected answer from {server.url_for(LOOKUP_PATH)}: {response.text[:200]!r}.",
             f"check that {SERVER_ENV}={server.url} is a next-gen Lumina server",
         )
-    return "accepted (read-only lookup)"
+    return "accepted"

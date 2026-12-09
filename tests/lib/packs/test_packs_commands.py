@@ -334,7 +334,7 @@ def test_doctor_all_ok(monkeypatch: pytest.MonkeyPatch, no_tcp: None, no_ida_pac
     assert set(_statuses(checks).values()) == {Status.OK}
     by_name = {check.name: check for check in checks}
     assert "uploader" not in by_name  # pushes run in-process: nothing to install
-    assert by_name["lumina api key"].detail == f"{API_KEY_ENV} accepted (read-only lookup)"
+    assert by_name["lumina api key"].detail == f"{API_KEY_ENV} accepted"
 
 
 @pytest.mark.parametrize(

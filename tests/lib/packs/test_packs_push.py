@@ -1181,7 +1181,7 @@ def test_doctor_checks_the_key_with_ida_packs(
     assert checks["lumina server"].status is Status.OK
     assert (checks["lumina api key"].status, checks["lumina api key"].kind) == (status, kind)
     if status is Status.OK:
-        assert checks["lumina api key"].detail == f"{API_KEY_ENV} accepted (read-only lookup)"
+        assert checks["lumina api key"].detail == f"{API_KEY_ENV} accepted"
     # ida-packs' lookup (no patterns), not hcli's httpx one (a probe pattern).
     assert [(r.path, r.body) for r in lumina.requests] == [("/api/metadata/lookup", {"patterns": []})]
 

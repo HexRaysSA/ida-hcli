@@ -214,7 +214,7 @@ def check_server_key(settings: PushSettings) -> list[str]:
         settings,
         ("• ", "blue"),
         (settings.server.url, "cyan"),
-        f": {settings.api_key.source} accepted (read-only lookup)",
+        f": {settings.api_key.source} accepted",
     )
     warning = _key_file_warning(settings.api_key)
     if warning is None:
@@ -797,9 +797,9 @@ async def push(
 
     The server comes from --server or HCLI_LUMINA_SERVER, the API key from
     LUMINA_API_KEY or --api-key-file (never from the command line). The server,
-    key and TLS trust are checked with a read-only lookup before anything is
-    downloaded or pushed. Pushing is idempotent: functions the server already
-    has count as "already present", so re-running is safe.
+    key and TLS trust are checked before anything is downloaded or pushed.
+    Pushing is idempotent: functions the server already has count as "already
+    present", so re-running is safe.
 
     Examples:
         hcli packs lumina push msvc/windows-all-x86_64 --server https://lumina.example.com
