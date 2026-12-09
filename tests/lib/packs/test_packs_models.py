@@ -125,3 +125,16 @@ def test_output_path_separates_formats_and_components() -> None:
     pack = ReleasePack.model_validate(make_pack("arm64", b"p", b"m"))
     assert str(pack.output_path(PackFormat.LUMINA)) == "lumina/msvc/windows-all-arm64-r2.tar.zst"
     assert str(pack.output_path(PackFormat.FLIRT)) == "flirt/msvc/windows-all-arm64-r2.tar.zst"
+
+
+@pytest.mark.parametrize(
+    ("filename", "parsed"),
+    [
+        ("windows-all-arm64-r2.tar.zst", ("windows-all-arm64", 2)),
+        ("linux-gnu-x86_64-r10.tar.zst", ("linux-gnu-x86_64", 10)),
+        ("windows-all-arm64.tar.zst", None),
+        ("windows-all-arm64-r2.tar", None),
+    ],
+)
+def test_parse_filename_reverses_the_published_name(filename: str, parsed: tuple[str, int] | None) -> None:
+    assert ReleasePack.parse_filename(filename) == parsed

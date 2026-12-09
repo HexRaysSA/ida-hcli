@@ -169,14 +169,20 @@ def local_status(fmt: PackFormat) -> LocalStatus:
 _LIST_HELP: Final = {
     PackFormat.LUMINA: """List the Lumina packs published in the stable Release.
 
-    LOCAL shows ``cached`` when the exact published archive (by sha256) is
+    LOCAL shows 'cached' when the exact published archive (by sha256) is
     already in the local cache. With HCLI_LUMINA_SERVER set, it also shows
-    ``↑rN`` for a pack this machine recorded pushing to that server.
+    '↑rN' for a pack this machine recorded pushing to that server (green: this
+    build; yellow: an older one). See 'hcli packs lumina sync --help' for what
+    "recorded" means.
+
+    Examples:
+        hcli packs lumina list
+        hcli packs lumina list --component msvc --arch x86_64
     """,
     PackFormat.FLIRT: """List the FLIRT packs published in the stable Release.
 
-    LOCAL shows ``cached`` when the exact published archive (by sha256) is
-    already in the local cache. It also shows ``✓rN`` for a pack installed
+    LOCAL shows 'cached' when the exact published archive (by sha256) is
+    already in the local cache. It also shows '✓rN' for a pack installed
     in IDA's signature folder ($IDAUSR/sig).
     """,
 }

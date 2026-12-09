@@ -118,8 +118,15 @@ class AuthCommand(BaseCommand):
         super().__init__(*args, **kwargs)
         self.auth_type = auth_type
 
+    def requires_auth(self, ctx: click.Context) -> bool:
+        """Whether this invocation needs a login; a command whose options can make it local overrides it."""
+        return True
+
     def invoke(self, ctx: click.Context):
         """Override invoke to check authentication before execution."""
+        if not self.requires_auth(ctx):
+            return super().invoke(ctx)
+
         # Get forced credentials from global option
         forced_credentials = None
         if ctx.obj and "auth_credentials" in ctx.obj:

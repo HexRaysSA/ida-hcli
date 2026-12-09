@@ -28,6 +28,19 @@ SHORT_SNAPSHOT_LEN: Final = 8
 SHORT_COMMIT_LEN: Final = 8
 # How help texts and messages name each format.
 FORMAT_NAMES: Final = {PackFormat.LUMINA: "Lumina", PackFormat.FLIRT: "FLIRT"}
+# The formats with published packs: the others' commands are hidden and doctor skips them.
+PUBLISHED_FORMATS: Final = (PackFormat.LUMINA,)
+
+# How a missing PACKS argument says to select every pack.
+EVERY_PACK: Final = "'*' for every pack"
+
+
+def required_packs(ctx: click.Context, _param: click.Parameter, value: tuple[str, ...]) -> tuple[str, ...]:
+    """The PACKS callback: none given is a usage error that says how to select every pack (before any login)."""
+    if not value:
+        raise click.UsageError(f"Missing PACKS: pass pack addresses or globs (quoted), or {EVERY_PACK}.", ctx)
+    return value
+
 
 json_option = click.option(
     "--json",

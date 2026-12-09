@@ -1,5 +1,9 @@
 """``hcli packs lumina push`` — push Lumina packs to a private Lumina server.
 
+Packs come from the stable Release (downloaded or cached; needs hcli's login)
+or, with ``--from``, from files on disk (no login, no portal: for isolated
+networks; not checked against a Release, not recorded for ``sync``).
+
 Also the push machinery ``sync`` shares. Each pack is pushed on its own by
 ida-packs (the Lumina importer ``data-pack-cli`` is built on, which checks
 the pack against its Release entry before pushing anything): a result line
@@ -23,7 +27,7 @@ import signal
 import sys
 import threading
 import time
-from collections.abc import Callable, Generator, Sequence
+from collections.abc import Awaitable, Callable, Generator, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Final, TypeVar
@@ -40,9 +44,9 @@ from hcli.commands.packs.acquire import (
     obtain_pack,
     temp_dir,
 )
-from hcli.commands.packs.common import format_mib, json_option, packs_errors, with_repository
+from hcli.commands.packs.common import EVERY_PACK, format_mib, json_option, packs_errors
 from hcli.env import ENV
-from hcli.lib.commands import async_command, auth_command
+from hcli.lib.commands import AuthCommand, async_command, auth_command
 from hcli.lib.console import console, print_json, stderr_console
 from hcli.lib.packs.errors import (
     AccessDeniedError,
@@ -56,8 +60,9 @@ from hcli.lib.packs.errors import (
     ServerRefusedError,
     TLSError,
     TransientError,
+    UnknownPackError,
 )
-from hcli.lib.packs.models import PackFormat, Release, ReleasePack
+from hcli.lib.packs.models import PACK_SUFFIX, PackFormat, Release, ReleasePack
 from hcli.lib.packs.repository import PackRepository
 from hcli.lib.packs.resolve import resolve_packs
 from hcli.lib.packs.server import (
@@ -75,7 +80,7 @@ from hcli.lib.packs.server import (
     tls_hint,
 )
 from hcli.lib.packs.state import PushRecord, PushTotals, load_state, record_push, utc_now
-from hcli.lib.packs.store import cache_dir, cached_pack_path, is_cached, write_atomic
+from hcli.lib.packs.store import cache_dir, cached_pack_path, is_cached, local_io, write_atomic
 from hcli.lib.update.version import is_binary
 
 if sys.version_info >= (3, 11):
@@ -209,7 +214,7 @@ def check_server_key(settings: PushSettings) -> list[str]:
         settings,
         ("• ", "blue"),
         (settings.server.url, "cyan"),
-        f": {settings.api_key.source} accepted (read-only lookup)",
+        f": {settings.api_key.source} accepted",
     )
     warning = _key_file_warning(settings.api_key)
     if warning is None:
@@ -358,7 +363,9 @@ def interruptible() -> Generator[None, None, None]:
 
 
 @contextlib.contextmanager
-def member_progress(show: bool, description: str, total: int) -> Generator[Callable[[], None] | None, None, None]:
+def member_progress(
+    show: bool, description: str, total: int | None
+) -> Generator[Callable[[], None] | None, None, None]:
     """A transient members-pushed bar on stderr, or no callback at all."""
     if not show:
         yield None
@@ -376,113 +383,75 @@ def member_progress(show: bool, description: str, total: int) -> Generator[Calla
         yield lambda: progress.update(task, advance=1)
 
 
-def _push_staged(
-    path: Path,
-    release_file: Path,
-    release: Release,
-    pack: ReleasePack,
-    settings: PushSettings,
-    api_key: ApiKey,
-    warnings: list[str],
-) -> lumina.Report:
-    """Push one staged pack with ida-packs, verified against its Release entry; its warnings go to ``warnings``.
+def _push_file(
+    path: Path, label: str, members: int | None, release: tuple[Path, Release] | None, settings: PushSettings
+) -> tuple[PushTotals, float, list[str]]:
+    """Push one pack file with ida-packs; its totals, the seconds taken, and its warnings (printed as they come).
 
-    ``release_file`` is where its single-entry Release is written: not in the pack's folder, so no pack
-    filename can collide with it.
+    ``release`` is where to write the pack's single-entry Release and that Release, which the pack is
+    verified against (None: not verified against any). ``members`` (if known) sizes the progress bar.
     """
     import ida_packs
     from ida_packs import lumina
 
-    # ida-packs matches a pack to its Release entry by file name, size and sha256.
-    write_atomic(release_file, release.model_copy(update={"packs": [pack]}).model_dump_json().encode())
-    label = f"{pack.address} r{pack.revision}"
-
-    with (
-        member_progress(settings.show_progress, f"{LUMINA.value} {pack.address}", pack.members) as advance,
-        interruptible(),
-    ):
-
-        def on_event(event: lumina.Event) -> None:
-            match event:
-                case lumina.MemberPushed():
-                    if advance is not None:
-                        advance()
-                case lumina.WarningEvent(message):
-                    warnings.append(message)
-                case _:
-                    logger.debug("%s: %r", label, event)
-
-        try:
-            return lumina.push_packs(
-                [path],
-                server=settings.server.url,
-                api_key=api_key.read(),
-                release=release_file,
-                ca_cert=settings.ca_cert,
-                hostname=HOSTNAME,
-                on_event=on_event,
-            )
-        except ida_packs.PackError as e:
-            logger.debug("%s: %s failed; partial report: %r", label, e.kind, e.report)
-            raise pack_error(e, settings.server, RERUN_HINT, settings.ca_cert) from e
-        except Exception as e:
-            # Raised inside on_event (ida-packs re-raises it with the partial report attached).
-            logger.debug("%s: partial report: %r", label, getattr(e, "ida_packs_report", None), exc_info=True)
-            raise PacksError(f"{type(e).__name__}: {e}", REPORT_HINT) from e
-        except BaseException as e:
-            if not _is_panic(e):
-                raise  # KeyboardInterrupt (Ctrl-C) included: the caller reports it
-            logger.debug("%s: ida-packs panicked", label, exc_info=True)
-            raise PacksError(f"ida-packs failed internally: {e}", REPORT_HINT) from e
-
-
-class PushResult(BaseModel):
-    """One pack pushed in full (its ``--json`` entry)."""
-
-    address: str
-    revision: int
-    sha256: str
-    source: PackSource
-    totals: PushTotals
-    seconds: float
-    # The import's warnings and hcli's own (cache, state).
-    warnings: list[str] = []
-    # False when the push succeeded but the state file could not be written.
-    recorded: bool = True
-
-
-async def _push_one(repo: PackRepository, release: Release, pack: ReleasePack, settings: PushSettings) -> PushResult:
     api_key = settings.api_key
     if api_key is None:
         raise missing_api_key()
-    label = f"{pack.address} r{pack.revision}"
-    push_warnings: list[str] = []
-    with temp_dir("hcli-push-") as staging:
-        # The pack in a folder of its own, under its published filename; its Release entry beside the folder.
-        pack_dir = staging / "pack"
-        try:
-            pack_dir.mkdir()
-        except OSError as e:
-            raise LocalIOError("create", pack_dir, e) from e
-        staged = await obtain_pack(repo, LUMINA, pack, pack_dir, keep=settings.keep, as_json=settings.as_json)
-        say(settings, ("• ", "blue"), *_pack_label(pack), f": {SOURCE_TEXT[staged.source]}, sha256 ✓")
-        say(settings, ("↑ ", "cyan"), f"pushing {_functions_text(pack)} to ", (settings.server.url, "cyan"), " …")
-        started = time.monotonic()
-        try:
-            report = _push_staged(
-                staged.path, staging / "Release.json", release, pack, settings, api_key, push_warnings
-            )
-        except PacksError as e:
-            raise e.add_context(f"Could not push {label}: ")
-        except KeyboardInterrupt as e:
-            raise PushInterruptedError(f"Interrupted while pushing {label}.", RERUN_HINT) from e
-        finally:
-            if not settings.as_json:
-                for warning in push_warnings:
-                    stderr_console.print(Text(f"  warning: {warning}", style="dim"), soft_wrap=True)
-        seconds = time.monotonic() - started
+    warnings: list[str] = []
+    started = time.monotonic()
+    try:
+        release_file = None
+        if release is not None:
+            # ida-packs matches a pack to its Release entry by file name, size and sha256.
+            release_file, entry = release
+            write_atomic(release_file, entry.model_dump_json().encode())
 
-    warnings = ([staged.warning] if staged.warning else []) + push_warnings
+        with (
+            member_progress(settings.show_progress, f"{LUMINA.value} {label}", members) as advance,
+            interruptible(),
+        ):
+
+            def on_event(event: lumina.Event) -> None:
+                match event:
+                    case lumina.MemberPushed():
+                        if advance is not None:
+                            advance()
+                    case lumina.WarningEvent(message):
+                        warnings.append(message)
+                    case _:
+                        logger.debug("%s: %r", label, event)
+
+            try:
+                report = lumina.push_packs(
+                    [path],
+                    server=settings.server.url,
+                    api_key=api_key.read(),
+                    release=release_file,
+                    ca_cert=settings.ca_cert,
+                    hostname=HOSTNAME,
+                    on_event=on_event,
+                )
+            except ida_packs.PackError as e:
+                logger.debug("%s: %s failed; partial report: %r", label, e.kind, e.report)
+                raise pack_error(e, settings.server, RERUN_HINT, settings.ca_cert) from e
+            except Exception as e:
+                # Raised inside on_event (ida-packs re-raises it with the partial report attached).
+                logger.debug("%s: partial report: %r", label, getattr(e, "ida_packs_report", None), exc_info=True)
+                raise PacksError(f"{type(e).__name__}: {e}", REPORT_HINT) from e
+            except BaseException as e:
+                if not _is_panic(e):
+                    raise  # KeyboardInterrupt (Ctrl-C) included: reported below
+                logger.debug("%s: ida-packs panicked", label, exc_info=True)
+                raise PacksError(f"ida-packs failed internally: {e}", REPORT_HINT) from e
+    except PacksError as e:
+        raise e.add_context(f"Could not push {label}: ")
+    except KeyboardInterrupt as e:
+        raise PushInterruptedError(f"Interrupted while pushing {label}.", RERUN_HINT) from e
+    finally:
+        if not settings.as_json:
+            for warning in warnings:
+                stderr_console.print(Text(f"  warning: {warning}", style="dim"), soft_wrap=True)
+    seconds = time.monotonic() - started
     pushed = report.totals
     totals = PushTotals(
         packs=pushed.packs,
@@ -494,6 +463,54 @@ async def _push_one(repo: PackRepository, release: Release, pack: ReleasePack, s
         other=pushed.other,
         invalid_names=pushed.invalid_names,
     )
+    return totals, seconds, warnings
+
+
+class PushedPack(BaseModel):
+    """One pack pushed in full (its ``--json`` entry)."""
+
+    totals: PushTotals
+    seconds: float
+    # The import's warnings and hcli's own (cache, state).
+    warnings: list[str] = []
+
+
+class PushResult(PushedPack):
+    """A pack of the Release."""
+
+    address: str
+    revision: int
+    sha256: str
+    source: PackSource
+    # False when the push succeeded but the state file could not be written.
+    recorded: bool = True
+
+
+class LocalPushResult(PushedPack):
+    """A pack file given with ``--from``."""
+
+    path: str
+    size: int
+
+
+async def _push_one(repo: PackRepository, release: Release, pack: ReleasePack, settings: PushSettings) -> PushResult:
+    with temp_dir("hcli-push-") as staging:
+        # The pack in a folder of its own, under its published filename; its Release entry beside the folder.
+        pack_dir = staging / "pack"
+        try:
+            pack_dir.mkdir()
+        except OSError as e:
+            raise LocalIOError("create", pack_dir, e) from e
+        staged = await obtain_pack(repo, LUMINA, pack, pack_dir, keep=settings.keep, as_json=settings.as_json)
+        say(settings, ("• ", "blue"), *_pack_label(pack), f": {SOURCE_TEXT[staged.source]}, sha256 ✓")
+        say(settings, ("↑ ", "cyan"), f"pushing {_functions_text(pack)} to ", (settings.server.url, "cyan"), " …")
+        # The single-entry Release goes beside the pack's folder, so no pack filename can collide with it.
+        entry = (staging / "Release.json", release.model_copy(update={"packs": [pack]}))
+        totals, seconds, push_warnings = _push_file(
+            staged.path, f"{pack.address} r{pack.revision}", pack.members, entry, settings
+        )
+
+    warnings = ([staged.warning] if staged.warning else []) + push_warnings
     say(settings, ("✓ ", "green"), (pack.address, "magenta"), f" r{pack.revision}: {_totals_text(totals, seconds)}")
     record = PushRecord(
         address=pack.address,
@@ -527,9 +544,83 @@ async def _push_one(repo: PackRepository, release: Release, pack: ReleasePack, s
     )
 
 
+@dataclass(frozen=True)
+class LocalPack:
+    """A pack file given with ``--from``."""
+
+    path: Path
+    # How output names it: the path under its --from folder, or the file name.
+    label: str
+    size: int
+
+
+def _newest_revisions(paths: list[Path]) -> list[Path]:
+    """Drop each pack file that has a newer revision of the same pack beside it (``get`` keeps both)."""
+    newest: dict[tuple[Path, str], tuple[int, Path]] = {}
+    others: list[Path] = []
+    for path in paths:
+        if (parsed := ReleasePack.parse_filename(path.name)) is None:
+            others.append(path)
+            continue
+        name, revision = parsed
+        key = (path.parent, name)
+        if key not in newest or newest[key][0] < revision:
+            newest[key] = (revision, path)
+    return sorted(others + [path for _, path in newest.values()])
+
+
+def find_local_packs(sources: Sequence[Path]) -> list[LocalPack]:
+    """Each ``--from`` file, and the Lumina packs under each ``--from`` folder; each file once.
+
+    A folder is searched for ``*.tar.zst`` files, skipping hidden ones (such as the ``._*``
+    files macOS leaves on a USB stick), a ``flirt/`` folder (``get -o`` puts both formats
+    under one folder) and the older revisions of a pack.
+    """
+    found: list[LocalPack] = []
+    seen: set[Path] = set()
+    for source in sources:
+        if source.is_dir():
+            with local_io("read", source):
+                paths = [
+                    path
+                    for path in source.rglob(f"*{PACK_SUFFIX}")
+                    if not path.name.startswith(".")
+                    and PackFormat.FLIRT.value not in path.relative_to(source).parts[:-1]
+                    and path.is_file()
+                ]
+            if not paths:
+                raise UnknownPackError(
+                    f"No Lumina packs (*{PACK_SUFFIX}) in {source}.",
+                    "pass the folder `hcli packs lumina get -o` wrote, or a pack file",
+                )
+            entries = [(path, path.relative_to(source).as_posix()) for path in _newest_revisions(paths)]
+        else:
+            entries = [(source, source.name)]
+        for path, label in entries:
+            key = path.resolve()
+            if key not in seen:
+                seen.add(key)
+                with local_io("read", path):
+                    size = path.stat().st_size
+                found.append(LocalPack(path, label, size))
+    return found
+
+
+async def _push_local(pack: LocalPack, settings: PushSettings) -> LocalPushResult:
+    # The label is a path, often under the lumina/ folder `get -o` writes: no format prefix.
+    say(settings, ("• ", "blue"), (pack.label, "magenta"), f": {format_mib(pack.size)}, local file")
+    say(settings, ("↑ ", "cyan"), "pushing to ", (settings.server.url, "cyan"), " …")
+    # No Release: ida-packs still checks the archive and every member before pushing any of it.
+    totals, seconds, warnings = _push_file(pack.path, pack.label, None, None, settings)
+    say(settings, ("✓ ", "green"), (pack.label, "magenta"), f": {_totals_text(totals, seconds)}")
+    return LocalPushResult(
+        path=str(pack.path), size=pack.size, totals=totals, seconds=round(seconds, 3), warnings=warnings
+    )
+
+
 @dataclass
 class PushOutcome:
-    packs: list[PushResult]
+    packs: list[PushedPack]
     total: PushTotals
     # Warnings about the run as a whole (the API key file's permissions), not about one pack.
     warnings: list[str]
@@ -555,11 +646,27 @@ async def push_packs(
     """
     require_ida_packs()
     load_state(settings.server)
+    return await _push_each(packs, lambda pack: _push_one(repo, release, pack, settings), settings)
+
+
+async def push_local_packs(packs: Sequence[LocalPack], settings: PushSettings) -> PushOutcome:
+    """Push each pack file in turn (nothing recorded: there is no Release); stops at the first failure."""
+    require_ida_packs()
+    return await _push_each(packs, lambda pack: _push_local(pack, settings), settings)
+
+
+P = TypeVar("P")
+
+
+async def _push_each(
+    packs: Sequence[P], push_one: Callable[[P], Awaitable[PushedPack]], settings: PushSettings
+) -> PushOutcome:
+    """Check the server and key, then push each pack in turn; a failure carries the packs already pushed."""
     warnings = check_server_key(settings)
     outcome = PushOutcome([], PushTotals(), warnings)
     try:
         for pack in packs:
-            result = await _push_one(repo, release, pack, settings)
+            result = await push_one(pack)
             outcome.packs.append(result)
             outcome.total += result.totals
     except PacksError as e:
@@ -573,9 +680,7 @@ def dry_run_packs(packs: Sequence[ReleasePack], settings: PushSettings) -> dict[
 
     Nothing is downloaded, pushed or created; ``cached`` is the size check ``list`` uses.
     """
-    if settings.api_key is None:
-        say(settings, ("! ", "yellow"), "no API key: set LUMINA_API_KEY or pass --api-key-file before pushing")
-
+    _warn_without_key(settings)
     root = cache_dir(create=False)
     entries: list[dict[str, Any]] = []
     for pack in packs:
@@ -600,23 +705,73 @@ def dry_run_packs(packs: Sequence[ReleasePack], settings: PushSettings) -> dict[
                 "source": (PackSource.CACHED if cached else PackSource.WOULD_DOWNLOAD).value,
             }
         )
-    say(settings, ("dry run: nothing downloaded or pushed", "dim"))
-    return {
-        "api_key": settings.api_key.source if settings.api_key else None,
-        "packs": entries,
-    }
+    return _dry_run_result(settings, entries, "nothing downloaded or pushed")
 
 
-@auth_command()
-@click.argument("packs", nargs=-1, required=True)
+def dry_run_local_packs(packs: Sequence[LocalPack], settings: PushSettings) -> dict[str, Any]:
+    """Describe what ``push --from`` would do: each file and its size (nothing is read or pushed)."""
+    _warn_without_key(settings)
+    entries: list[dict[str, Any]] = []
+    for pack in packs:
+        say(
+            settings,
+            ("↑ ", "cyan"),
+            "would push ",
+            (pack.label, "magenta"),
+            f" ({format_mib(pack.size)}) to ",
+            (settings.server.url, "cyan"),
+        )
+        entries.append({"path": str(pack.path), "size": pack.size})
+    return _dry_run_result(settings, entries, "nothing read or pushed")
+
+
+def _warn_without_key(settings: PushSettings) -> None:
+    if settings.api_key is None:
+        say(settings, ("! ", "yellow"), "no API key: set LUMINA_API_KEY or pass --api-key-file before pushing")
+
+
+def _dry_run_result(settings: PushSettings, entries: list[dict[str, Any]], nothing: str) -> dict[str, Any]:
+    say(settings, (f"dry run: {nothing}", "dim"))
+    return {"api_key": settings.api_key.source if settings.api_key else None, "packs": entries}
+
+
+class PushCommand(AuthCommand):
+    """Needs hcli's login only for packs from the portal: ``--from`` pushes files on disk without it."""
+
+    def requires_auth(self, ctx: click.Context) -> bool:
+        return not ctx.params.get("sources")
+
+    def invoke(self, ctx: click.Context) -> Any:
+        # Before the login check: a usage mistake is reported as one, logged in or not.
+        packs, sources = ctx.params.get("packs"), ctx.params.get("sources")
+        if packs and sources:
+            raise click.UsageError("Pass PACKS or --from, not both.", ctx)
+        if not packs and not sources:
+            raise click.UsageError(
+                f"Pass PACKS (addresses or globs from the portal; {EVERY_PACK}) or --from PATH (pack files on disk).",
+                ctx,
+            )
+        return super().invoke(ctx)
+
+
+@auth_command(cls=PushCommand)
+@click.argument("packs", nargs=-1)
+@click.option(
+    "--from",
+    "sources",
+    multiple=True,
+    type=click.Path(exists=True, path_type=Path),
+    metavar="PATH",
+    help=f"Push pack files on disk instead of PACKS: a *{PACK_SUFFIX} file, or a folder searched for them. "
+    "Repeatable. Needs no login.",
+)
 @push_options
 @json_option
 @packs_errors
 @async_command
-@with_repository
 async def push(
-    repo: PackRepository,
     packs: tuple[str, ...],
+    sources: tuple[Path, ...],
     server_url: str | None,
     keep: bool,
     dry_run: bool,
@@ -626,27 +781,49 @@ async def push(
 ) -> None:
     """Push Lumina packs to a private Lumina server.
 
-    PACKS are ``component/platform-group-arch`` addresses or globs (e.g.
-    ``msvc/windows-all-x86_64``, ``'msvc/*'``) from the stable Lumina
-    Release. Each pack is taken from the local cache when a verified copy is
-    there, else downloaded to a temp folder (``--keep``: into the cache),
-    then verified against the Release and pushed, one member at a time.
+    PACKS are addresses (component/platform-group-arch) or globs from the
+    stable Release. Each pack is taken from the local cache when a verified
+    copy is there, else downloaded (to a temp folder, or into the cache with
+    --keep), checked against the Release's sha256, and pushed. This needs
+    hcli's login. Each successful push is recorded for 'sync'.
 
-    The API key comes from LUMINA_API_KEY or --api-key-file and is never put
-    on a command line; it is checked with a read-only lookup before anything
-    is downloaded. Each successful push is recorded for ``sync``.
+    --from pushes pack files already on disk instead: a .tar.zst file, or a
+    folder searched for them, such as the one 'hcli packs lumina get -o' wrote
+    (its flirt/ folder and older revisions of a pack are skipped). It needs no
+    login and no portal access, so it works on an isolated network. There is
+    no Release to check the files against: copy them over a channel you trust.
+    Each file is still checked to be a well-formed Lumina pack before any of
+    it is pushed. These pushes are not recorded for 'sync'.
+
+    The server comes from --server or HCLI_LUMINA_SERVER, the API key from
+    LUMINA_API_KEY or --api-key-file (never from the command line). The server,
+    key and TLS trust are checked before anything is downloaded or pushed.
+    Pushing is idempotent: functions the server already has count as "already
+    present", so re-running is safe.
+
+    Examples:
+        hcli packs lumina push msvc/windows-all-x86_64 --server https://lumina.example.com
+        hcli packs lumina push 'msvc/*' --dry-run
+        hcli packs lumina push --from packs/
+        hcli packs lumina push --from windows-all-arm64-r2.tar.zst
     """
     settings = push_settings(server_url, api_key_file, ca_cert, keep, dry_run, as_json)
-    release = await repo.read_release(LUMINA)
-    selected = resolve_packs(release.packs, packs, LUMINA)
-    base = {"server": settings.server.url, "snapshot": release.snapshot, "dry_run": dry_run}
-
-    if dry_run:
-        described = dry_run_packs(selected, settings)
-        if as_json:
-            print_json({**base, **described})
-        return
-
-    outcome = await push_packs(repo, release, selected, settings)
+    base: dict[str, Any] = {"server": settings.server.url}
+    if sources:
+        local = find_local_packs(sources)
+        base["from"] = [str(source) for source in sources]
+        result = (
+            dry_run_local_packs(local, settings) if dry_run else (await push_local_packs(local, settings)).to_json()
+        )
+    else:
+        async with PackRepository() as repo:
+            release = await repo.read_release(LUMINA)
+            selected = resolve_packs(release.packs, packs, LUMINA)
+            base["snapshot"] = release.snapshot
+            result = (
+                dry_run_packs(selected, settings)
+                if dry_run
+                else (await push_packs(repo, release, selected, settings)).to_json()
+            )
     if as_json:
-        print_json({**base, **outcome.to_json()})
+        print_json({**base, "dry_run": dry_run, **result})

@@ -25,6 +25,10 @@ RELEASE_SCHEMA_VERSION: Final = 1
 SHA256_PATTERN: Final = re.compile(r"^[0-9a-f]{64}$")
 # One path segment of a repository path (and of a local output path).
 SAFE_SEGMENT_PATTERN: Final = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._+-]*$")
+# Pack archives, published and cached alike.
+PACK_SUFFIX: Final = ".tar.zst"
+# A published pack filename, ``<platform>-<group>-<arch>-r<revision>.tar.zst``.
+PACK_FILENAME_PATTERN: Final = re.compile(rf"^(?P<name>.+)-r(?P<revision>\d+){re.escape(PACK_SUFFIX)}$")
 WINDOWS_RESERVED_NAMES: Final = frozenset(
     {"CON", "PRN", "AUX", "NUL", *(f"COM{n}" for n in range(1, 10)), *(f"LPT{n}" for n in range(1, 10))}
 )
@@ -139,6 +143,12 @@ class ReleasePack(_WireModel):
     def filename(self) -> str:
         """The published archive filename, e.g. ``windows-all-arm64-r2.tar.zst``."""
         return PurePosixPath(self.path).name
+
+    @staticmethod
+    def parse_filename(filename: str) -> tuple[str, int] | None:
+        """The reverse of ``filename``: ``(platform-group-arch, revision)``, or None for another name."""
+        match = PACK_FILENAME_PATTERN.match(filename)
+        return (match["name"], int(match["revision"])) if match else None
 
     def output_path(self, fmt: PackFormat) -> PurePosixPath:
         """Where ``get`` puts the pack under its output folder: ``<format>/<component>/<filename>``.

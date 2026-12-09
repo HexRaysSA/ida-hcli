@@ -19,7 +19,7 @@ from pydantic import BaseModel
 from rich.text import Text
 
 from hcli.commands.packs.acquire import SOURCE_TEXT, PackSource, obtain_pack, temp_dir
-from hcli.commands.packs.common import format_mib, json_option, packs_errors, with_repository
+from hcli.commands.packs.common import format_mib, json_option, packs_errors, required_packs, with_repository
 from hcli.lib.commands import async_command, auth_command
 from hcli.lib.console import console, print_json
 from hcli.lib.packs.errors import PacksError
@@ -301,7 +301,7 @@ def dry_run_installs(plan: Sequence[InstallItem], *, force: bool, keep: bool, as
 
 
 @auth_command()
-@click.argument("packs", nargs=-1, required=True)
+@click.argument("packs", nargs=-1, metavar="PACKS...", callback=required_packs)
 @install_options
 @click.option("--force", "-f", is_flag=True, default=False, help="Reinstall packs that are already installed.")
 @json_option

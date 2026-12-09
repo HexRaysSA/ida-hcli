@@ -32,6 +32,7 @@ from conftest import (
     KV_PREFIX,
     LUMINA_KV,
     FakeBackend,
+    log_out,
     lumina_arrow,
     lumina_pack,
     lumina_rows,
@@ -598,6 +599,120 @@ def test_ctrl_c_during_a_push_stops_with_the_packs_already_pushed(push_repo: Fak
     assert [entry["address"] for entry in error["completed"]["packs"]] == ["msvc/windows-all-arm64"]
 
 
+# push --from: pack files on disk, no login, no portal
+
+
+def _local_packs(root: Path) -> Path:
+    """The folder ``get -o`` writes: <root>/lumina/msvc/<published filename>."""
+    for arch in ARCHES:
+        path = root / "lumina" / "msvc" / _pack(arch).filename
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_bytes(PAYLOADS[arch])
+    return root
+
+
+def test_push_from_a_folder_needs_no_login_or_portal(
+    push_repo: FakeBackend, lumina: FakeLumina, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    log_out(monkeypatch)
+    root = _local_packs(tmp_path / "packs")
+    result = _invoke("lumina", "push", "--from", str(root), "--server", lumina.url, "--json", env={API_KEY_ENV: KEY})
+    assert result.exit_code == 0, result.output
+    output = json.loads(result.output)
+    assert output["from"] == [str(root)]
+    assert "snapshot" not in output
+    assert [Path(p["path"]).name for p in output["packs"]] == [_pack(arch).filename for arch in ARCHES]
+    assert output["packs"][0]["size"] == len(PAYLOADS["arm64"])
+    assert output["total"]["packs"] == 3 and output["total"]["added"] == 3 * ROWS_PER_PACK
+    assert [push["input"] for push in lumina.pushes] == ["lib-arm64", "lib-x86", "lib-x86_64"]
+    assert push_repo.reads == []
+    # Not recorded: there is no Release to tie the files to.
+    assert load_state(parse_server(lumina.url)).packs == {}
+
+
+def test_push_from_files_human_output(push_repo: FakeBackend, lumina: FakeLumina, tmp_path: Path) -> None:
+    root = _local_packs(tmp_path / "packs")
+    file = root / "lumina" / "msvc" / _pack("x86").filename
+    # A file given twice (once inside a folder) is pushed once.
+    args = ["--from", str(file), "--from", str(root / "lumina"), "--server", lumina.url]
+    result = _invoke("lumina", "push", *args, env={API_KEY_ENV: KEY})
+    assert result.exit_code == 0, result.output
+    assert f"• {file.name}: " in result.output
+    assert f"• msvc/{_pack('arm64').filename}: " in result.output
+    assert f"✓ msvc/{_pack('arm64').filename}: {ROWS_PER_PACK} pushed · {ROWS_PER_PACK} added" in result.output
+    assert [push["input"] for push in lumina.pushes] == ["lib-x86", "lib-arm64", "lib-x86_64"]
+
+
+def test_push_from_a_folder_skips_flirt_and_older_revisions(
+    push_repo: FakeBackend, lumina: FakeLumina, tmp_path: Path
+) -> None:
+    root = _local_packs(tmp_path / "packs")
+    msvc = root / "lumina" / "msvc"
+    # get -o keeps every revision it downloaded; r10 sorts before r2 by name.
+    (msvc / "windows-all-x86-r1.tar.zst").write_bytes(b"older")
+    (msvc / "windows-all-x86-r10.tar.zst").write_bytes(PAYLOADS["x86"])
+    # macOS leaves AppleDouble files beside each copied file on a FAT/exFAT stick.
+    (msvc / "._windows-all-arm64-r1.tar.zst").write_bytes(b"\x00\x05\x16\x07")
+    # get -o puts FLIRT packs beside the Lumina ones.
+    flirt = root / "flirt" / "msvc" / "windows-all-x86-r1.tar.zst"
+    flirt.parent.mkdir(parents=True)
+    flirt.write_bytes(b"not a lumina pack")
+    result = _invoke("lumina", "push", "--from", str(root), "--server", lumina.url, "--dry-run", "--json")
+    assert result.exit_code == 0, result.output
+    assert [Path(entry["path"]).relative_to(msvc).as_posix() for entry in json.loads(result.output)["packs"]] == [
+        _pack("arm64").filename,
+        "windows-all-x86-r10.tar.zst",
+        _pack("x86_64").filename,
+    ]
+
+
+def test_push_from_dry_run_reads_and_pushes_nothing(push_repo: FakeBackend, lumina: FakeLumina, tmp_path: Path) -> None:
+    root = _local_packs(tmp_path / "packs")
+    result = _invoke("lumina", "push", "--from", str(root), "--server", lumina.url, "--dry-run", "--json")
+    assert result.exit_code == 0, result.output
+    output = json.loads(result.output)
+    assert output["api_key"] is None
+    assert [entry["size"] for entry in output["packs"]] == [len(PAYLOADS[arch]) for arch in ARCHES]
+    assert lumina.requests == []
+
+
+def test_push_from_a_broken_pack_pushes_nothing(push_repo: FakeBackend, lumina: FakeLumina, tmp_path: Path) -> None:
+    broken = tmp_path / "broken.tar.zst"
+    broken.write_bytes(b"not a pack")
+    result = _invoke("lumina", "push", "--from", str(broken), "--server", lumina.url, "--json", env={API_KEY_ENV: KEY})
+    assert result.exit_code == 1
+    error = json.loads(result.output)
+    assert error["kind"] == "integrity"
+    assert error["error"].startswith("Could not push broken.tar.zst: ")
+    assert lumina.pushes == []
+
+
+def test_push_from_a_folder_without_packs(push_repo: FakeBackend, lumina: FakeLumina, tmp_path: Path) -> None:
+    result = _invoke(
+        "lumina", "push", "--from", str(tmp_path), "--server", lumina.url, "--json", env={API_KEY_ENV: KEY}
+    )
+    assert result.exit_code == 1
+    assert json.loads(result.output)["kind"] == "unknown_pack"
+    assert lumina.requests == []
+
+
+@pytest.mark.parametrize("args", [[], ["msvc/*", "--from", "."]])
+def test_push_needs_exactly_one_of_packs_and_from(push_repo: FakeBackend, args: list[str]) -> None:
+    result = CliRunner().invoke(packs, ["lumina", "push", *args, "--server", SERVER])
+    assert result.exit_code == 2
+    assert "--from" in result.output
+
+
+def test_push_from_the_portal_still_needs_a_login(
+    push_repo: FakeBackend, lumina: FakeLumina, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    log_out(monkeypatch)
+    result = _invoke("lumina", "push", "msvc/*", "--server", lumina.url, env={API_KEY_ENV: KEY})
+    assert result.exit_code == 1
+    assert "not logged in" in result.output
+    assert push_repo.reads == [] and lumina.requests == []
+
+
 # list shows what was pushed
 
 
@@ -1066,7 +1181,7 @@ def test_doctor_checks_the_key_with_ida_packs(
     assert checks["lumina server"].status is Status.OK
     assert (checks["lumina api key"].status, checks["lumina api key"].kind) == (status, kind)
     if status is Status.OK:
-        assert checks["lumina api key"].detail == f"{API_KEY_ENV} accepted (read-only lookup)"
+        assert checks["lumina api key"].detail == f"{API_KEY_ENV} accepted"
     # ida-packs' lookup (no patterns), not hcli's httpx one (a probe pattern).
     assert [(r.path, r.body) for r in lumina.requests] == [("/api/metadata/lookup", {"patterns": []})]
 
