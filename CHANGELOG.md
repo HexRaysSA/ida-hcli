@@ -21,6 +21,9 @@
 - Honor `$IDAPYTHON_VENV_EXECUTABLE` for plugin dependency management
 - Add GitHub Copilot CLI support to `hcli mcp install`
 - Add `hcli extension` as an alias for `hcli plugin`, so `hcli extension install <plugin>` uses the plugin manager
+- `hcli packs lumina push --from PATH` pushes Lumina pack files already on disk, such as the folder `hcli packs lumina get -o` writes, to a private Lumina server. It needs no hcli login and no portal access, so it works on an isolated network
+- The `hcli packs` help texts have examples, and `hcli packs lumina sync --help` explains where sync records what was pushed and when that record is wrong. The FLIRT pack commands are hidden until FLIRT packs are published, and `hcli packs doctor` no longer checks them
+- `hcli packs lumina get` and `push` without PACKS report a usage error that says `'*'` selects every pack, before any login check
 
 ### Fixed
 - hcli sends your API key only to the Hex-Rays API. Before, when a request such as a download by `hcli download`, `hcli share get`, or `hcli share list` was redirected to another host, such as the storage that serves the file, the `x-api-key` header went along with it, also on the request that checks whether a cached download is still current. Bearer tokens from `hcli login` were not affected

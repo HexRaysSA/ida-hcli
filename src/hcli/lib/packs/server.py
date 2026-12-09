@@ -188,6 +188,19 @@ def ca_cert_from_env() -> Path | None:
     return Path(value).expanduser() if value else None
 
 
+def tls_handshake_hint(url: str) -> str:
+    """For a TLS handshake that failed before any certificate check: usually the wrong scheme or port."""
+    return (
+        f"check the scheme and port of --server / {SERVER_ENV} ({url}): "
+        "an https:// URL pointing at a plain-http port fails this way"
+    )
+
+
+def ca_cert_hint() -> str:
+    """For a ``--ca-cert`` bundle that cannot be read or holds no certificates."""
+    return f"point --ca-cert / {CA_CERT_ENV} at a PEM file of CA certificates"
+
+
 def tls_hint() -> str:
     return (
         f"pass --ca-cert <PEM> or set {CA_CERT_ENV} to the server's CA bundle, or install the CA "
@@ -273,8 +286,8 @@ def check_api_key(
 ) -> httpx.Response:
     """A read-only metadata lookup with ``key``; raises a PacksError unless the server answers 2xx.
 
-    ``push`` runs it before downloading anything, so a wrong key, URL or CA
-    fails in a second instead of after a pack download.
+    ``doctor`` runs it where ida-packs has no build (elsewhere doctor, like
+    ``push``, uses ida-packs' ``check_server`` and its TLS stack).
     """
     url = server.url_for(LOOKUP_PATH)
     action = f"look up a test pattern at {url}"
@@ -318,4 +331,4 @@ def probe_key(
             f"Unexpected answer from {server.url_for(LOOKUP_PATH)}: {response.text[:200]!r}.",
             f"check that {SERVER_ENV}={server.url} is a next-gen Lumina server",
         )
-    return "accepted (read-only lookup)"
+    return "accepted"

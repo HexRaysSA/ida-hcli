@@ -5,13 +5,21 @@ from __future__ import annotations
 import os
 from dataclasses import asdict, dataclass
 from enum import Enum
+from pathlib import Path
 from typing import Final
 
 import httpx
 import rich_click as click
 from rich.text import Text
 
-from hcli.commands.packs.common import format_timestamp, json_option, packs_errors, short_snapshot
+from hcli.commands.packs.common import (
+    PUBLISHED_FORMATS,
+    format_timestamp,
+    json_option,
+    packs_errors,
+    short_snapshot,
+)
+from hcli.commands.packs.push import check_lumina_server, ida_packs_platform, require_ida_packs
 from hcli.env import ENV
 from hcli.lib.auth import get_auth_service
 from hcli.lib.commands import async_command
@@ -23,6 +31,7 @@ from hcli.lib.packs.repository import PackRepository, RepoBackend
 from hcli.lib.packs.server import (
     API_KEY_ENV,
     SERVER_ENV,
+    LuminaServer,
     ca_cert_from_env,
     probe_key,
     probe_ready,
@@ -99,10 +108,24 @@ def _check_sig_dir() -> Check:
     return Check(name, Status.OK, f"{root}: exists, writable")
 
 
+def _probe_key(server: LuminaServer, key: str, transport: httpx.BaseTransport | None, ca_cert: Path | None) -> str:
+    """The read-only key check push runs (ida-packs' ``check_server``, with the push's TLS stack).
+
+    hcli's own httpx lookup only where ida-packs has no build; where it has
+    one but cannot load, the check fails as push would.
+    """
+    if not ida_packs_platform():
+        return probe_key(server, key, transport, ca_cert)
+    require_ida_packs()
+    check_lumina_server(server, key, ca_cert)
+    return "accepted"
+
+
 def _check_server(transport: httpx.BaseTransport | None) -> list[Check]:
     """``HCLI_LUMINA_SERVER`` readiness and, with ``LUMINA_API_KEY``, a read-only key check.
 
     ``HCLI_LUMINA_CA_CERT`` adds trusted CAs, as ``--ca-cert`` does for push.
+    ``transport`` is the readiness probe's (and the fallback key check's).
     """
     try:
         server = server_from_env()
@@ -123,7 +146,9 @@ def _check_server(transport: httpx.BaseTransport | None) -> list[Check]:
         checks.append(Check("lumina api key", Status.SKIP, f"{API_KEY_ENV} not set"))
         return checks
     try:
-        checks.append(Check("lumina api key", Status.OK, f"{API_KEY_ENV} {probe_key(server, key, transport, ca_cert)}"))
+        checks.append(
+            Check("lumina api key", Status.OK, f"{API_KEY_ENV} {_probe_key(server, key, transport, ca_cert)}")
+        )
     except PacksError as e:
         checks.append(Check.failed("lumina api key", e))
     return checks
@@ -147,7 +172,7 @@ async def _run_checks(
         except PacksError as e:
             checks.append(Check.failed("network", e))
 
-        for fmt in PackFormat:
+        for fmt in PUBLISHED_FORMATS:
             name = f"{fmt.value} release"
             if not credentials_ok:
                 checks.append(Check(name, Status.SKIP, "skipped: no usable credentials"))
@@ -168,7 +193,8 @@ async def _run_checks(
             except PacksError as e:
                 checks.append(Check.failed(name, e))
 
-    checks.append(_check_sig_dir())
+    if PackFormat.FLIRT in PUBLISHED_FORMATS:
+        checks.append(_check_sig_dir())
     checks.extend(_check_server(server_transport))
     return checks
 
@@ -178,12 +204,11 @@ async def _run_checks(
 @packs_errors
 @async_command
 async def doctor(as_json: bool) -> None:
-    """Check access to the packs step by step: portal, login, network, Releases, FLIRT sig dir.
+    """Check access to the packs step by step: portal, login, network, Release, Lumina server.
 
-    With HCLI_LUMINA_SERVER set, also checks the server is ready and (with
-    LUMINA_API_KEY) that it accepts the key, using a read-only lookup;
-    HCLI_LUMINA_CA_CERT trusts a server with a private CA. With
-    Also checks that IDA's signature folder ($IDAUSR/sig) is writable.
+    With HCLI_LUMINA_SERVER set, also checks that the server is ready and, with
+    LUMINA_API_KEY set, that it accepts the key.
+    HCLI_LUMINA_CA_CERT adds trusted CAs for a server with a private CA.
 
     Exits non-zero when any check fails (warnings do not count).
     """

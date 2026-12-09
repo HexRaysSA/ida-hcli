@@ -1,18 +1,18 @@
-"""The in-process import against a real Lumina server.
+"""``hcli packs lumina push`` against a real Lumina server.
 
-Skipped unless LUMINA_SERVER_BIN names a Lumina server binary. Some checks read
-the server's SQLite database and need ``sqlite3`` on PATH.
+Skipped unless LUMINA_SERVER_BIN names a Lumina server binary.
 """
 
 from __future__ import annotations
 
-import hashlib
+import io
 import json
 import os
 import re
 import shutil
 import socket
 import subprocess
+import tarfile
 import tempfile
 import time
 from collections.abc import Callable, Generator
@@ -22,27 +22,24 @@ from typing import Any
 import httpx
 import pyarrow as pa
 import pytest
-from conftest import FIXTURE_PACK, FIXTURE_PRODUCER, FIXTURE_RETAINED_ROWS, lumina_pack
+import zstandard
+from click.testing import CliRunner
+from conftest import FIXTURE_PACK, FIXTURE_PRODUCER, FIXTURE_RELEASE, FIXTURE_RETAINED_ROWS, FakeBackend, use_backend
 from pyarrow import ipc
 
-from hcli.lib.packs.errors import IntegrityError, ServerRefusedError
-from hcli.lib.packs.lumina.arrow import KV_PREFIX
-from hcli.lib.packs.lumina.importer import ImportReport, import_pack
-from hcli.lib.packs.lumina.pack import Digest
-from hcli.lib.packs.server import ApiKey, parse_server
+from hcli.commands.packs import packs
+from hcli.lib.packs.models import PackFormat, Release
+from hcli.lib.packs.repository import pack_key, release_key
+from hcli.lib.packs.server import API_KEY_ENV, parse_server
+from hcli.lib.packs.state import load_state
 
-PACK = FIXTURE_PACK
-PRODUCER = FIXTURE_PRODUCER
-R2_PRODUCER = "1" * 64
-RENAMING_PRODUCER = "2" * 64
-RETAINED_ROWS = FIXTURE_RETAINED_ROWS
 UNKNOWN_MD5 = "00112233445566778899aabbccddeeff"
 ADMIN = ("ops", "ops-password-123")
 IMPORTER = ("importer", "importer-password-123")
+ADDRESS = "rust/windows-msvc-x86_64"
 
 SERVER_BIN = os.environ.get("LUMINA_SERVER_BIN")
 pytestmark = pytest.mark.skipif(not SERVER_BIN, reason="LUMINA_SERVER_BIN is not set (a pinned Lumina server build)")
-needs_sqlite3 = pytest.mark.skipif(shutil.which("sqlite3") is None, reason="sqlite3 not on PATH")
 
 
 class LuminaServer:
@@ -127,24 +124,6 @@ class LuminaServer:
         )
         return response.raise_for_status().json()["results"]
 
-    def pushes(self) -> int:
-        db = self.work / "db/lumina.db"
-        out = subprocess.run(
-            ["sqlite3", "-readonly", str(db), "SELECT count(*) FROM pushes;"],
-            capture_output=True,
-            text=True,
-            check=True,
-        )
-        return int(out.stdout)
-
-    def run(self, pack: Path = PACK, expected: Digest | None = None, **kwargs: Any) -> ImportReport:
-        """Import ``pack``, checked against ``expected`` (default: its own bytes, as a matching Release lists them)."""
-        data = pack.read_bytes()
-        expected = expected or Digest(hashlib.sha256(data).hexdigest(), len(data))
-        return import_pack(
-            pack, expected=expected, server=parse_server(self.base), api_key=ApiKey(value=self.key), **kwargs
-        )
-
     def stop(self) -> None:
         self.process.terminate()
         self.process.wait(10)
@@ -165,214 +144,68 @@ def start() -> Generator[Callable[..., LuminaServer], None, None]:
         server.stop()
 
 
-# -- fixture rows --------------------------------------------------------------------------
-
-
-def fixture_member() -> bytes:
-    """The fixture pack's one member, read with pyarrow's reference reader."""
-    import io
-    import tarfile
-
-    import zstandard
-
-    with tarfile.open(
-        fileobj=io.BytesIO(zstandard.ZstdDecompressor().stream_reader(PACK.open("rb")).read()), mode="r:"
-    ) as tar:
-        member = tar.extractfile(f"arrows/{PRODUCER}.arrow")
-        assert member is not None
-        return member.read()
-
-
-def rows(member: bytes) -> list[dict[str, Any]]:
-    table = ipc.open_file(pa.BufferReader(member)).read_all()
-    return [{**row, "md5": row["md5"].hex()} for row in table.to_pylist()]
-
-
-def md5s(member_rows: list[dict[str, Any]]) -> list[str]:
-    return [row["md5"] for row in member_rows]
-
-
-def assert_present(server: LuminaServer, member_rows: list[dict[str, Any]], present: bool = True) -> None:
-    codes = {result["code"] for result in server.lookup(md5s(member_rows))}
-    assert codes == ({"OK"} if present else {"NOT_FOUND"}), codes
-
-
-def counts(report: ImportReport, producer: str | None = None) -> tuple[int, int, int, int]:
-    members = [m for m in report.members if producer is None or m.sha256 == producer]
-    return (
-        sum(m.pushed for m in members),
-        sum(m.added for m in members),
-        sum(m.ok for m in members),
-        sum(m.other for m in members),
-    )
-
-
-def derive_member(member: bytes, producer: str, edit: Callable[[bytearray, list[str], int], bool]) -> bytes:
-    """``member`` as if exported from ``producer``: its input key-values repointed, rows edited or dropped."""
-    reader = ipc.open_file(pa.BufferReader(member))
-    table = reader.read_all()
-    metadata = {k.decode(): v.decode() for k, v in (table.schema.metadata or {}).items()}
-    assert metadata[f"{KV_PREFIX}input_sha256"] == PRODUCER
-    metadata.update(
+@pytest.fixture
+def fixture_repo(cache_root: Path, monkeypatch: pytest.MonkeyPatch) -> FakeBackend:
+    """The portal serves the fixture Release and its one pack."""
+    release = Release.model_validate_json(FIXTURE_RELEASE)
+    backend = FakeBackend(
         {
-            f"{KV_PREFIX}input_sha256": producer,
-            f"{KV_PREFIX}input_md5": producer[:32],
-            f"{KV_PREFIX}input_name": f"{metadata[KV_PREFIX + 'input_name']}.{producer[:8]}",
+            release_key(PackFormat.LUMINA): FIXTURE_RELEASE,
+            pack_key(PackFormat.LUMINA, release.packs[0]): FIXTURE_PACK.read_bytes(),
         }
     )
-    columns = table.to_pydict()
-    keep = []
-    for i in range(table.num_rows):
-        md5 = bytearray(columns["md5"][i])
-        names = [columns["name"][i]]
-        keep.append(edit(md5, names, i))
-        columns["md5"][i], columns["name"][i] = bytes(md5), names[0]
-    schema = table.schema.with_metadata(metadata)
-    filtered = pa.table(columns, schema=schema).filter(pa.array(keep))
-    sink = pa.BufferOutputStream()
-    with ipc.new_file(sink, schema) as writer:
-        writer.write_table(filtered)
-    return sink.getvalue().to_pybytes()
+    use_backend(monkeypatch, backend)
+    return backend
 
 
-def write_r2(tmp_path: Path, members: list[tuple[str, bytes]]) -> Path:
-    """Revision 2 of the fixture coordinate: these members, in this archive order."""
-    pack = tmp_path / "windows-msvc-x86_64-r2.tar.zst"
-    pack.write_bytes(lumina_pack(members))
-    return pack
+def fixture_md5s() -> list[str]:
+    """The MD5 of every row of the fixture pack's one member, read with pyarrow's reference reader."""
+    with tarfile.open(
+        fileobj=io.BytesIO(zstandard.ZstdDecompressor().stream_reader(FIXTURE_PACK.open("rb")).read()), mode="r:"
+    ) as tar:
+        member = tar.extractfile(f"arrows/{FIXTURE_PRODUCER}.arrow")
+        assert member is not None
+        table = ipc.open_file(pa.BufferReader(member.read())).read_all()
+    return [md5.hex() for md5 in table.column("md5").to_pylist()]
 
 
-# -- the tests ------------------------------------------------------------------------------
+def push(server: LuminaServer, key: str) -> Any:
+    return CliRunner().invoke(
+        packs,
+        ["lumina", "push", ADDRESS, "--server", server.base, "--json"],
+        env={API_KEY_ENV: key},
+        catch_exceptions=False,
+    )
 
 
-def test_import_adds_every_row_and_is_idempotent(start: Callable[..., LuminaServer]) -> None:
+def test_push_adds_every_row_and_is_idempotent(start: Callable[..., LuminaServer], fixture_repo: FakeBackend) -> None:
     server = start()
-    member_rows = rows(fixture_member())
-    assert_present(server, member_rows, present=False)
-    first = server.run()
-    assert counts(first) == (RETAINED_ROWS, RETAINED_ROWS, 0, 0)
-    assert_present(server, member_rows)
+    md5s = fixture_md5s()
+    assert len(md5s) == FIXTURE_RETAINED_ROWS
+    assert {result["code"] for result in server.lookup(md5s)} == {"NOT_FOUND"}
+
+    first = push(server, server.key)
+    assert first.exit_code == 0, first.output
+    total = json.loads(first.output)["total"]
+    assert (total["pushed"], total["added"], total["ok"]) == (FIXTURE_RETAINED_ROWS, FIXTURE_RETAINED_ROWS, 0)
+    assert {result["code"] for result in server.lookup(md5s)} == {"OK"}
     assert server.lookup([UNKNOWN_MD5])[0]["code"] == "NOT_FOUND"
-    again = server.run()
-    assert counts(again) == (RETAINED_ROWS, 0, RETAINED_ROWS, 0)
-    assert_present(server, member_rows)
+    assert load_state(parse_server(server.base)).packs[ADDRESS].totals.added == FIXTURE_RETAINED_ROWS
+
+    again = push(server, server.key)
+    assert again.exit_code == 0, again.output
+    total = json.loads(again.output)["total"]
+    assert (total["pushed"], total["added"], total["ok"]) == (FIXTURE_RETAINED_ROWS, 0, FIXTURE_RETAINED_ROWS)
 
 
-@needs_sqlite3
-@pytest.mark.parametrize(
-    "expected",
-    [lambda d: Digest("0" * 64, d.size), lambda d: Digest(d.sha256, d.size + 1)],
-    ids=["checksum", "size"],
-)
-def test_a_pack_that_does_not_match_its_release_pushes_nothing(
-    start: Callable[..., LuminaServer], expected: Callable[[Digest], Digest]
+def test_a_wrong_key_is_refused_before_the_download(
+    start: Callable[..., LuminaServer], fixture_repo: FakeBackend
 ) -> None:
     server = start()
-    data = PACK.read_bytes()
-    with pytest.raises(IntegrityError, match="does not match the Release"):
-        server.run(expected=expected(Digest(hashlib.sha256(data).hexdigest(), len(data))))
-    assert_present(server, rows(fixture_member()), present=False)
-    assert server.pushes() == 0
-
-
-@needs_sqlite3
-def test_a_small_server_body_cap_is_split_on_413(start: Callable[..., LuminaServer]) -> None:
-    server = start({"LS_MAX_PUSH_BODY_BYTES": "16384"})
-    report = server.run(chunk_bytes=1_000_000)
-    assert counts(report) == (RETAINED_ROWS, RETAINED_ROWS, 0, 0)
-    assert_present(server, rows(fixture_member()))
-    assert server.pushes() >= 2
-
-
-def test_a_server_cap_below_one_function_is_a_refusal(start: Callable[..., LuminaServer]) -> None:
-    cap = 512
-    member_rows = rows(fixture_member())
-
-    def func_json(row: dict[str, Any]) -> int:
-        import base64
-
-        func = {
-            "pattern": row["md5"],
-            "name": row["name"],
-            "size": row["size"],
-            "metadata": base64.b64encode(row["metadata"] or b"").decode(),
-            "ea": "0",
-        }
-        return len(json.dumps(func, separators=(",", ":")))
-
-    largest = max(member_rows, key=func_json)
-    assert func_json(largest) > cap
-    server = start({"LS_MAX_PUSH_BODY_BYTES": str(cap)})
-    with pytest.raises(ServerRefusedError, match="single-function batch rejected with HTTP 413"):
-        server.run()
-    assert server.lookup([largest["md5"]])[0]["code"] == "NOT_FOUND"
-
-
-def test_a_newer_revision_over_an_older_adds_only_new_rows(start: Callable[..., LuminaServer], tmp_path: Path) -> None:
-    r1_member = fixture_member()
-    r1_rows = rows(r1_member)
-
-    def invert(md5: bytearray, _names: list[str], _i: int) -> bool:
-        md5[:] = bytes(b ^ 0xFF for b in md5)
-        return True
-
-    new_member = derive_member(r1_member, R2_PRODUCER, invert)
-    new_rows = rows(new_member)
-    assert len(new_rows) == RETAINED_ROWS and not set(md5s(new_rows)) & set(md5s(r1_rows))
-    server = start()
-    assert counts(server.run()) == (RETAINED_ROWS, RETAINED_ROWS, 0, 0)
-    assert_present(server, new_rows, present=False)
-
-    pack = write_r2(tmp_path, [(PRODUCER, r1_member), (R2_PRODUCER, new_member)])
-    r2 = server.run(pack)
-    assert counts(r2, PRODUCER) == (RETAINED_ROWS, 0, RETAINED_ROWS, 0)
-    assert counts(r2, R2_PRODUCER) == (RETAINED_ROWS, RETAINED_ROWS, 0, 0)
-    assert (r2.total.members, r2.total.rows, r2.total.added, r2.total.ok) == (
-        2,
-        2 * RETAINED_ROWS,
-        RETAINED_ROWS,
-        RETAINED_ROWS,
-    )
-    assert_present(server, r1_rows)
-    assert_present(server, new_rows)
-    again = server.run(pack)
-    assert counts(again, R2_PRODUCER) == (RETAINED_ROWS, 0, RETAINED_ROWS, 0)
-
-
-def test_a_newer_revision_renaming_a_stored_md5_overwrites_it_in_archive_order(
-    start: Callable[..., LuminaServer], tmp_path: Path
-) -> None:
-    # The server keeps one function per MD5, last writer wins: the member pushed last decides the name.
-    r1_member = fixture_member()
-    r1_rows = rows(r1_member)
-    target = r1_rows[0]
-    renamed = f"{target['name']}_v2"
-
-    def rename_target(md5: bytearray, names: list[str], _i: int) -> bool:
-        if md5.hex() != target["md5"]:
-            return False
-        names[0] = renamed
-        return True
-
-    renaming = derive_member(r1_member, RENAMING_PRODUCER, rename_target)
-    assert len(rows(renaming)) == 1
-    server = start()
-
-    def name_on_server() -> str:
-        (result,) = server.lookup([target["md5"]])
-        assert result["code"] == "OK" and result["size"] == target["size"]
-        return result["name"]
-
-    server.run()
-    assert name_on_server() == target["name"]
-    pack = write_r2(tmp_path, [(PRODUCER, r1_member), (RENAMING_PRODUCER, renaming)])
-    for _ in range(2):
-        r2 = server.run(pack)
-        assert counts(r2, RENAMING_PRODUCER) == (1, 0, 1, 0)  # OK, not ADDED: the counts do not show the rename
-        assert name_on_server() == renamed
-    server.run()
-    assert name_on_server() == target["name"]
-    reversed_pack = write_r2(tmp_path, [(RENAMING_PRODUCER, renaming), (PRODUCER, r1_member)])
-    server.run(reversed_pack)
-    assert name_on_server() == target["name"]
-    assert_present(server, r1_rows)
+    result = push(server, "hrlu_not_a_key")
+    assert result.exit_code == 1
+    error = json.loads(result.output)
+    assert error["kind"] == "access_denied"
+    assert "/api/metadata/lookup returned HTTP 401" in error["error"]
+    assert error["hint"] == f"check that {API_KEY_ENV} (or --api-key-file) is a valid importer key for this server"
+    assert fixture_repo.reads == [release_key(PackFormat.LUMINA)]

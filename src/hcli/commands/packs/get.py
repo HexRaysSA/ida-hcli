@@ -9,7 +9,7 @@ import rich_click as click
 from rich.progress import BarColumn, DownloadColumn, Progress, TextColumn, TimeRemainingColumn, TransferSpeedColumn
 from rich.text import Text
 
-from hcli.commands.packs.common import FORMAT_NAMES, json_option, packs_errors, with_repository
+from hcli.commands.packs.common import FORMAT_NAMES, json_option, packs_errors, required_packs, with_repository
 from hcli.lib.commands import async_command, auth_command
 from hcli.lib.console import console, print_json, stderr_console
 from hcli.lib.packs.errors import InvalidReleaseError
@@ -70,19 +70,32 @@ async def _fetch_with_progress(
 
 _GET_HELP: Final = """Download {name} packs, verified by size and sha256 against the stable Release.
 
-    PACKS are ``component/platform-group-arch`` addresses or globs (e.g.
-    ``msvc/windows-all-x86_64``, ``'msvc/*'``). Each pack is downloaded into
-    the local cache (keyed by sha256), verified before it is exposed, then
-    copied to ``<output-dir>/{fmt}/<component>/`` under its published
-    filename, unchanged (e.g. ``packs/{fmt}/msvc/windows-all-arm64-r2.tar.zst``).
+    PACKS are addresses, component/platform-group-arch, or globs (quote them).
+    Each pack is downloaded into the local cache (keyed by sha256), verified,
+    then copied unchanged to OUTPUT-DIR/{fmt}/<component>/<published filename>.
+
+    Examples:
+        hcli packs {fmt} get msvc/windows-all-x86_64
+        hcli packs {fmt} get 'msvc/*' -o packs
+        (writes e.g. packs/{fmt}/msvc/windows-all-arm64-r2.tar.zst)
+    """
+
+# For an isolated network: get on a connected machine, copy the folder over, push from it.
+_LUMINA_PUSH_NOTE: Final = """
+    To push to a Lumina server on an isolated network, copy the output folder
+    there and run 'hcli packs lumina push --from packs/' (no login needed).
     """
 
 
 def get_command(fmt: PackFormat) -> click.Command:
     """``get`` for one format's group (``hcli packs <format> get``)."""
 
-    @auth_command(name="get", help=_GET_HELP.format(name=FORMAT_NAMES[fmt], fmt=fmt.value))
-    @click.argument("packs", nargs=-1, required=True)
+    @auth_command(
+        name="get",
+        help=_GET_HELP.format(name=FORMAT_NAMES[fmt], fmt=fmt.value)
+        + (_LUMINA_PUSH_NOTE if fmt is PackFormat.LUMINA else ""),
+    )
+    @click.argument("packs", nargs=-1, metavar="PACKS...", callback=required_packs)
     @click.option(
         "--output-dir",
         "-o",

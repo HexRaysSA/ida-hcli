@@ -1,6 +1,8 @@
 # -*- mode: python ; coding: utf-8 -*-
 from PyInstaller.utils.hooks import collect_submodules, copy_metadata
 from PyInstaller.depend.bindepend import get_python_library_path
+from packaging.requirements import Requirement
+import importlib.metadata
 import os
 import sys
 
@@ -8,6 +10,17 @@ artifact_name = os.environ.get("ARTIFACT_NAME", "hcli")
 
 datas = []
 datas += copy_metadata('ida-hcli')
+
+hiddenimports = collect_submodules('rich._unicode_data')
+# ida-packs pushes Lumina packs. On every platform its dependency marker (pyproject.toml) allows, the
+# binary must bundle it: a missing or unloadable ida-packs fails the build here, not a user's push.
+# Its native extension is found through the import; the version it reports comes from its metadata.
+requirement = next(r for r in map(Requirement, importlib.metadata.requires('ida-hcli')) if r.name == 'ida-packs')
+if requirement.marker is None or requirement.marker.evaluate():
+    import ida_packs.lumina  # noqa: F401
+
+    datas += copy_metadata('ida-packs')
+    hiddenimports += collect_submodules('ida_packs')
 
 binaries = []
 if sys.platform == "win32":
@@ -21,7 +34,7 @@ a = Analysis(
     pathex=[],
     binaries=binaries,
     datas=datas,
-    hiddenimports=collect_submodules('rich._unicode_data'),
+    hiddenimports=hiddenimports,
     hookspath=[],
     hooksconfig={},
     runtime_hooks=[],

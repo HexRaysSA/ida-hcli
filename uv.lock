@@ -349,6 +349,7 @@ source = { editable = "." }
 dependencies = [
     { name = "click" },
     { name = "httpx" },
+    { name = "ida-packs", marker = "(platform_machine == 'arm64' and sys_platform == 'darwin') or (platform_machine == 'x86_64' and sys_platform == 'darwin') or (platform_machine == 'aarch64' and sys_platform == 'linux') or (platform_machine == 'x86_64' and sys_platform == 'linux') or (platform_machine == 'AMD64' and sys_platform == 'win32') or (platform_machine == 'ARM64' and sys_platform == 'win32')" },
     { name = "idapro" },
     { name = "packaging" },
     { name = "pip" },
@@ -397,6 +398,7 @@ dev = [
 requires-dist = [
     { name = "click" },
     { name = "httpx", specifier = "<1" },
+    { name = "ida-packs", marker = "(platform_machine == 'arm64' and sys_platform == 'darwin') or (platform_machine == 'x86_64' and sys_platform == 'darwin') or (platform_machine == 'aarch64' and sys_platform == 'linux') or (platform_machine == 'x86_64' and sys_platform == 'linux') or (platform_machine == 'AMD64' and sys_platform == 'win32') or (platform_machine == 'ARM64' and sys_platform == 'win32')", specifier = ">=0.1.0,<0.2" },
     { name = "idapro", specifier = ">=0.0.5" },
     { name = "mkdocs-click", marker = "extra == 'docs'", specifier = ">=0.9.0" },
     { name = "mkdocs-gen-files", marker = "extra == 'docs'", specifier = ">=0.5.0" },
@@ -430,6 +432,21 @@ provides-extras = ["dev", "test", "docs"]
 
 [package.metadata.requires-dev]
 dev = [{ name = "types-pexpect", specifier = ">=4.9.0.20250809" }]
+
+[[package]]
+name = "ida-packs"
+version = "0.1.0"
+source = { registry = "https://pypi.org/simple" }
+wheels = [
+    { url = "https://files.pythonhosted.org/packages/2a/df/723037dadb0b5fb285f1db667ee5ee20120c3dd4f0d0ef4f869a2a0381a9/ida_packs-0.1.0-cp39-abi3-macosx_10_12_x86_64.whl", hash = "sha256:2bba0b92a38f209591046d41822e0aab42b8c8790e8f0efaa1e16be61098eb6e", size = 1944899, upload-time = "2026-12-08T18:13:42.629Z" },
+    { url = "https://files.pythonhosted.org/packages/2d/08/923650e54d26014cf840ac34c0ed2a97c8ba3460a2b4bad4a55f6853944e/ida_packs-0.1.0-cp39-abi3-macosx_11_0_arm64.whl", hash = "sha256:20f287d9d7ebdd60f94c56bb7671ecb10ec628527e5271221be51b79288ee546", size = 1807661, upload-time = "2026-12-08T18:13:40.903Z" },
+    { url = "https://files.pythonhosted.org/packages/5c/f5/a8140def254d89fae419ad3e3d8b008cb536dd474e489f15121d8aa5aa1f/ida_packs-0.1.0-cp39-abi3-manylinux2014_aarch64.manylinux_2_17_aarch64.whl", hash = "sha256:8102859366d2cb977764bcd6d25fe4e23181247cc28df6fddf33755a1f4a402b", size = 1878246, upload-time = "2026-12-08T18:13:44.007Z" },
+    { url = "https://files.pythonhosted.org/packages/ff/c3/5fc3ff292408b5fadad449ab7a8f2d601c3390820d2e5c4505f24b9da22f/ida_packs-0.1.0-cp39-abi3-manylinux2014_x86_64.manylinux_2_17_x86_64.whl", hash = "sha256:bac98c881d705901ab506eba67b23b764a839902cdd40f4e606078d8df05f1c2", size = 2022827, upload-time = "2026-12-08T18:13:45.907Z" },
+    { url = "https://files.pythonhosted.org/packages/21/ce/00a8e124f3841be99149c36b9d166973c7ef7113dcfe37c9e48fdfd8d4a0/ida_packs-0.1.0-cp39-abi3-musllinux_1_2_aarch64.whl", hash = "sha256:6ba62c1acb3a69c8473fa7cbbe59034a4ea73012fdbb3ba6e71011c11a46527a", size = 1877351, upload-time = "2026-12-08T18:13:47.446Z" },
+    { url = "https://files.pythonhosted.org/packages/10/36/395f6639d819e54b13f6a8802cd2653b1638d7ce77e5e41a978741ffd42a/ida_packs-0.1.0-cp39-abi3-musllinux_1_2_x86_64.whl", hash = "sha256:03994e3c5152a5903e0121fdb0660b85cdb26d13ade42d884169836c286d809a", size = 2020490, upload-time = "2026-12-08T18:13:48.838Z" },
+    { url = "https://files.pythonhosted.org/packages/a5/ee/9539e6044ff14ed8f932ffd2934a69b50ba7757095594dfa536a7dc3abb1/ida_packs-0.1.0-cp39-abi3-win_amd64.whl", hash = "sha256:63431618ea68b5b729677ab4f40261703f3b43083779fb1e1cfc86762c48b227", size = 2067330, upload-time = "2026-12-08T18:13:50.478Z" },
+    { url = "https://files.pythonhosted.org/packages/a6/4e/2b9c4c06b636d445914ac9a04715572f8b11b511b43f07382736943104e6/ida_packs-0.1.0-cp39-abi3-win_arm64.whl", hash = "sha256:33475432d145877e32d6d3a26eda7d9cc27a5072c4490332187968f1b8f88dad", size = 1895332, upload-time = "2026-12-08T18:13:39.285Z" },
+]
 
 [[package]]
 name = "idapro"

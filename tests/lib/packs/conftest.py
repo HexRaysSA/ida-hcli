@@ -21,7 +21,6 @@ import zstandard
 from hcli.env import ENV
 from hcli.lib.packs import repository
 from hcli.lib.packs.errors import RequestRefused
-from hcli.lib.packs.lumina.arrow import KV_PREFIX
 from hcli.lib.packs.models import PackFormat, ReleasePack
 from hcli.lib.packs.repository import RepoBackend
 
@@ -189,13 +188,17 @@ def cache_root(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
 
 @pytest.fixture(autouse=True)
 def isolated_push_env(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
-    """No test sees the developer's server, key, CA bundle, IDA user folder or cache; push state goes to a temp dir."""
+    """No test sees the developer's server, key, CA bundle, proxies, IDA user folder or cache; push state goes to a temp dir."""
     for name in (
         "HCLI_LUMINA_SERVER",
         "LUMINA_API_KEY",
         "HCLI_LUMINA_CA_CERT",
     ):
         monkeypatch.delenv(name, raising=False)
+    # ida-packs (and httpx) honour the proxy variables, ida-packs with no loopback bypass: local servers only.
+    for name in ("HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY", "NO_PROXY", "REQUEST_METHOD"):
+        monkeypatch.delenv(name, raising=False)
+        monkeypatch.delenv(name.lower(), raising=False)
     # Logged in with an API key: no stored login is used and no session is checked over the network.
     # ENV reads HCLI_API_KEY once, at import, so the attribute is what counts.
     monkeypatch.setattr(ENV, "HCLI_API_KEY", "test-api-key")
@@ -209,6 +212,9 @@ def isolated_push_env(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
 
 
 # -- Lumina Arrow members (pyarrow is test-only: the reference writer) ------------------------
+
+# The prefix of the schema key-values the pack builder writes (``<prefix>input_sha256``, ...).
+KV_PREFIX = "marghera."
 
 LUMINA_KV = {
     f"{KV_PREFIX}input_md5": "0123456789abcdef0123456789abcdef",
@@ -287,16 +293,3 @@ FIXTURE_PACK = LUMINA_FIXTURES / "windows-msvc-x86_64-r1.tar.zst"
 FIXTURE_RELEASE = (LUMINA_FIXTURES / "Release.json").read_bytes()
 FIXTURE_PRODUCER = "8cbdd963fb07341b06bd6a58dcd6f54dafc64af5c3823fe4cdb2702f2ea97c2d"
 FIXTURE_RETAINED_ROWS = 86
-
-
-def producer(n: int) -> str:
-    """A member name: a 64-hex producer sha256."""
-    return f"{n:064x}"
-
-
-def write_lumina_pack(
-    folder: Path, members: list[tuple[str, bytes]], name: str = "windows-msvc-x86_64-r2.tar.zst"
-) -> Path:
-    path = folder / name
-    path.write_bytes(lumina_pack(members))
-    return path

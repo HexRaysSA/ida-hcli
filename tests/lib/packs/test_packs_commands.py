@@ -67,6 +67,19 @@ def _invoke(*args: str, env: dict[str, str] | None = None) -> Any:
 # get
 
 
+@pytest.mark.parametrize("command", [["lumina", "get"], ["flirt", "install"]])
+def test_no_packs_is_a_usage_error_naming_every_pack(
+    fake_repo: FakeBackend, monkeypatch: pytest.MonkeyPatch, command: list[str]
+) -> None:
+    # Before the login check, and nothing is read: a bare command does not mean every pack.
+    log_out(monkeypatch)
+    result = CliRunner().invoke(packs, command)
+    assert result.exit_code == 2
+    assert "Missing PACKS" in result.output and "'*' for every pack" in result.output
+    assert "not logged in" not in result.output
+    assert fake_repo.reads == []
+
+
 def test_get_writes_formats_side_by_side(fake_repo: FakeBackend, tmp_path: Path) -> None:
     out = tmp_path / "out"
     for fmt in ("lumina", "flirt"):
@@ -296,6 +309,13 @@ def no_tcp(monkeypatch: pytest.MonkeyPatch) -> None:
     )
 
 
+@pytest.fixture
+def no_ida_packs_build(monkeypatch: pytest.MonkeyPatch) -> None:
+    """A platform ida-packs has no build for: doctor checks the key with its own httpx lookup."""
+    # The package re-exports the ``doctor`` command under the module's name.
+    monkeypatch.setattr(importlib.import_module("hcli.commands.packs.doctor"), "ida_packs_platform", lambda: False)
+
+
 def _checks(*args: Any) -> list[Any]:
     """doctor's checks, run to completion."""
     return asyncio.run(_run_checks(*args))
@@ -305,7 +325,7 @@ def _statuses(checks: list[Any]) -> dict[str, Status]:
     return {check.name: check.status for check in checks}
 
 
-def test_doctor_all_ok(monkeypatch: pytest.MonkeyPatch, no_tcp: None, tmp_path: Path) -> None:
+def test_doctor_all_ok(monkeypatch: pytest.MonkeyPatch, no_tcp: None, no_ida_packs_build: None, tmp_path: Path) -> None:
     monkeypatch.setenv("HCLI_IDAUSR", str(tmp_path))
     (tmp_path / "sig").mkdir()
     monkeypatch.setenv(SERVER_ENV, "http://127.0.0.1:18080")
@@ -314,7 +334,7 @@ def test_doctor_all_ok(monkeypatch: pytest.MonkeyPatch, no_tcp: None, tmp_path: 
     assert set(_statuses(checks).values()) == {Status.OK}
     by_name = {check.name: check for check in checks}
     assert "uploader" not in by_name  # pushes run in-process: nothing to install
-    assert by_name["lumina api key"].detail == f"{API_KEY_ENV} accepted (read-only lookup)"
+    assert by_name["lumina api key"].detail == f"{API_KEY_ENV} accepted"
 
 
 @pytest.mark.parametrize(
@@ -337,8 +357,6 @@ def test_doctor_skips_reads_when_logged_out(
         "credentials": Status.FAIL,
         "network": Status.OK,
         "lumina release": Status.SKIP,
-        "flirt release": Status.SKIP,
-        "flirt sig dir": Status.WARN,  # The IDA user folder has no sig/ yet: install creates it.
         "lumina server": Status.SKIP,
         "lumina api key": Status.SKIP,
     }
@@ -346,8 +364,22 @@ def test_doctor_skips_reads_when_logged_out(
     assert backend.closed
 
 
+def _check_every_format(monkeypatch: pytest.MonkeyPatch) -> None:
+    """doctor checks FLIRT too, as it will once FLIRT packs are published."""
+    monkeypatch.setattr(importlib.import_module("hcli.commands.packs.doctor"), "PUBLISHED_FORMATS", tuple(PackFormat))
+
+
+def test_doctor_skips_formats_not_published(monkeypatch: pytest.MonkeyPatch, no_tcp: None) -> None:
+    backend = FakeBackend(_objects())
+    names = set(_statuses(_checks(backend)))
+    assert "lumina release" in names
+    assert not {"flirt release", "flirt sig dir"} & names
+    assert backend.reads == ["lumina/release"]
+
+
 def test_doctor_warns_for_a_format_not_published_yet(monkeypatch: pytest.MonkeyPatch, no_tcp: None) -> None:
     # The portal has no FLIRT Release yet: a warning, the Lumina one still checks out.
+    _check_every_format(monkeypatch)
     objects = _objects()
     del objects["flirt/release"]
     by_name = {check.name: check for check in _checks(FakeBackend(objects))}
@@ -386,7 +418,7 @@ def _lumina_transport(*, ready: bool = True, key_status: int = 200) -> httpx.Moc
     return httpx.MockTransport(handler)
 
 
-def test_doctor_server_refuses_key(monkeypatch: pytest.MonkeyPatch, no_tcp: None) -> None:
+def test_doctor_server_refuses_key(monkeypatch: pytest.MonkeyPatch, no_tcp: None, no_ida_packs_build: None) -> None:
     monkeypatch.setenv(SERVER_ENV, "http://127.0.0.1:18080/")
     monkeypatch.setenv(API_KEY_ENV, "k" * 40)
     checks = _checks(FakeBackend(_objects()), _lumina_transport(key_status=401))
@@ -406,6 +438,7 @@ def test_doctor_server_not_ready_skips_key(monkeypatch: pytest.MonkeyPatch, no_t
 
 
 def test_doctor_cli_json_ok_with_warnings(monkeypatch: pytest.MonkeyPatch, no_tcp: None) -> None:
+    _check_every_format(monkeypatch)
     objects = _objects()
     del objects["flirt/release"]
     backend = FakeBackend(objects)
