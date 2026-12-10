@@ -27,7 +27,7 @@ CASES = [
     ("My Report (final).idb", "My Report (final).idb"),
     (".hidden.idb", ".hidden.idb"),
     ("sub/../hcli_probe.txt", "hcli_probe.txt"),
-    ("sub/../hcli_probe*.txt", "hcli_probe*.txt"),
+    ("sub/../hcli_probe*.txt", "hcli_probe_.txt"),
     (
         "..\\..\\AppData\\Roaming\\Microsoft\\Windows\\Start Menu\\Programs\\Startup\\pwn-final.txt",
         "pwn-final.txt",
@@ -44,7 +44,7 @@ CASES = [
     (".. ", "download"),
     ("foo/..", "download"),
     ("...", "download"),
-    ("notes:final.txt", "download"),
+    ("notes:final.txt", "notes_final.txt"),
     ("foo\x00/../../etc/passwd", "passwd"),
 ]
 
@@ -169,7 +169,7 @@ def _download(
     ("raw", "expected"),
     [
         ("report.idb", "report.idb"),
-        ("sub/../hcli_probe*.txt", "hcli_probe*.txt"),
+        ("sub/../hcli_probe*.txt", "hcli_probe_.txt"),
         (
             "..\\..\\AppData\\Roaming\\Microsoft\\Windows\\Start Menu\\Programs\\Startup\\pwn-final.txt",
             "pwn-final.txt",
@@ -214,7 +214,9 @@ def test_download_file_trusted_output_name_is_not_rewritten(tmp_path: Path) -> N
     explicit = Path(_download(_client(), dest, target_filename="notes: final.idb", trust_filename=True, cache=False))
     assert explicit.name == "notes: final.idb"
     assert explicit.read_bytes() == PAYLOAD
-    assert safe_download_filename("notes: final.idb") == "download"
+    # The same characters are replaced when the name comes from the server,
+    # because Windows cannot create them.
+    assert safe_download_filename("notes: final.idb") == "notes_ final.idb"
 
 
 def test_download_file_trusted_parent_traversal_is_refused(tmp_path: Path) -> None:
