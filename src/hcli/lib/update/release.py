@@ -14,7 +14,7 @@ import httpx
 from semantic_version import SimpleSpec, Version
 
 from hcli.env import ENV
-from hcli.lib.util.io import NoSpaceError, check_free_space
+from hcli.lib.util.io import NoSpaceError, check_free_space, ensure_within_directory, safe_download_filename
 
 
 @dataclasses.dataclass
@@ -93,6 +93,15 @@ def is_dev_version(version_string: str) -> bool:
     return any(indicator in version_lower for indicator in dev_indicators)
 
 
+def asset_destination(out_dir: Path, asset_name: str) -> Path:
+    """Local path of a release asset, confined to ``out_dir``.
+
+    The asset name is whatever the release API reported. Only its final
+    component is used, and the resolved path must stay inside ``out_dir``.
+    """
+    return ensure_within_directory(out_dir, out_dir / safe_download_filename(asset_name))
+
+
 def download_asset(
     repo: GitHubRepo,
     asset: ReleaseAsset,
@@ -113,7 +122,7 @@ def download_asset(
 
     check_free_space(out_dir, asset.size)
 
-    out_path = out_dir.joinpath(asset.name)
+    out_path = asset_destination(out_dir, asset.name)
     try:
         with (
             httpx.stream("GET", asset_url, headers=headers, follow_redirects=True) as response,
@@ -214,7 +223,7 @@ def update_asset(repo: GitHubRepo, asset: ReleaseAsset, binary_path: Path) -> No
         logging.info(f"Downloading {asset.name} to temporary directory: {tmp_dir_path}")
         download_asset(repo, asset, tmp_dir_path)
 
-        tmp_path = tmp_dir_path / asset.name
+        tmp_path = asset_destination(tmp_dir_path, asset.name)
         tmp_path.chmod(original_mode)
 
         # shutil.move across filesystems (e.g. /tmp -> ~/.local/bin) falls back to
