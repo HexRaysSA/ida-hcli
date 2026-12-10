@@ -45,6 +45,7 @@ from rich.console import Console
 from hcli.env import ENV
 from hcli.lib.ida.handler.url_handler import URLHandler
 from hcli.lib.ida.resolve import _print, resolve_and_navigate
+from hcli.lib.util.io import safe_download_filename
 
 logger = logging.getLogger(__name__)
 
@@ -216,8 +217,8 @@ def _idb_name_from_path(path: str) -> str:
     the client-chosen save/display name, and the link path's ONLY segment.
 
     The decoded segment MUST be a bare filename. An attacker controls the deep
-    link and can percent-encode separators (``%2F``, ``%5C``) or ``..`` to smuggle
-    traversal/absolute paths that would escape the downloads directory once used
+    link and can percent-encode separators (``%2F``, ``%5C``), ``..``, or a drive
+    prefix to smuggle a path that would escape the downloads directory once used
     in a path join, so reject anything that isn't a plain filename here. Extra
     path segments are rejected too — the contract has none.
     """
@@ -230,6 +231,11 @@ def _idb_name_from_path(path: str) -> str:
     if "/" in name or "\\" in name or name in (".", ".."):
         return ""
     if any(ord(ch) < 0x20 or ch == "\x7f" for ch in name):
+        return ""
+    # Drive letters (``C:name``), UNC leftovers, and trailing-dot disguises of
+    # ``..`` are not bare filenames either. Reject when the shared reducer
+    # would have to rewrite the name; do not silently rename a database.
+    if safe_download_filename(name) != name:
         return ""
     return name
 

@@ -18,6 +18,7 @@ from tenacity.wait import wait_base
 from hcli.lib.console import stderr_console
 from hcli.lib.ida.plugin.repo import BasePluginRepo, Plugin, PluginArchiveIndex
 from hcli.lib.util.cache import PLUGINS_CACHE_KEY, get_cache_directory
+from hcli.lib.util.io import ensure_within_directory, safe_download_filename
 from hcli.lib.util.logging import m
 
 logger = logging.getLogger(__name__)
@@ -607,15 +608,25 @@ def get_releases_metadata(client: GitHubGraphQLClient, owner: str, repo: str) ->
         return releases
 
 
+def _release_asset_cache_file(cache_path: Path, asset_name: str) -> Path:
+    """Cache file for a release asset, confined to ``cache_path``.
+
+    Asset names come from the repository. An absolute name or one containing
+    ``..`` is reduced to its final component so the cache write cannot leave
+    the release-asset directory.
+    """
+    return ensure_within_directory(cache_path, cache_path / safe_download_filename(asset_name))
+
+
 def set_release_asset_cache(owner: str, repo: str, release_id: str, asset: GitHubReleaseAsset, buf: bytes):
     cache_path = get_release_asset_cache_directory(owner, repo, release_id)
-    (cache_path / asset.name).write_bytes(buf)
+    _release_asset_cache_file(cache_path, asset.name).write_bytes(buf)
     logger.debug(f"asset {asset.name} cached for {owner}/{repo} release {release_id}")
 
 
 def get_release_asset_cache(owner: str, repo: str, release_id: str, asset: GitHubReleaseAsset) -> bytes:
     cache_path = get_release_asset_cache_directory(owner, repo, release_id)
-    asset_path = cache_path / asset.name
+    asset_path = _release_asset_cache_file(cache_path, asset.name)
     if not asset_path.exists():
         raise KeyError(f"asset {asset.name} not found in cache for {owner}/{repo} release {release_id}")
 

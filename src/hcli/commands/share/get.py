@@ -3,11 +3,35 @@ from __future__ import annotations
 from pathlib import Path
 
 import rich_click as click
+from rich.markup import escape
 
 from hcli.lib.api.asset import asset
 from hcli.lib.api.common import get_api_client
 from hcli.lib.commands import async_command, auth_command
 from hcli.lib.console import console, stderr_console
+from hcli.lib.util.io import ensure_within_directory, safe_download_filename
+
+
+def resolve_share_output(
+    server_filename: str,
+    output_dir: Path | None,
+    output_file: Path | None,
+) -> tuple[Path, str, bool]:
+    """Choose where a shared file is written.
+
+    ``--output-file`` is the user's path: its directory and final component are
+    kept as given. Otherwise the portal file name is reduced to one component
+    that cannot leave the download directory.
+
+    Returns:
+        The download directory, the file name to write, and whether that name
+        is the user's (True) or derived from the portal (False).
+    """
+    if output_file is not None:
+        resolved = output_file.expanduser().resolve()
+        return resolved.parent, resolved.name, True
+    directory = output_dir.expanduser().resolve() if output_dir else Path.cwd()
+    return directory, safe_download_filename(server_filename), False
 
 
 @auth_command()
@@ -45,16 +69,13 @@ async def get(shortcode: str, output_dir: Path | None, output_file: Path | None,
             console.print(f"[red]Error: File with shortcode '{shortcode}' not found[/red]")
             return
 
-        if output_file:
-            output_file = output_file.expanduser().resolve()
-            download_dir = output_file.parent
-            filename = output_file.name
-        else:
-            download_dir = output_dir.expanduser().resolve() if output_dir else Path.cwd()
-            filename = file_info.filename
+        download_dir, filename, trust_filename = resolve_share_output(file_info.filename, output_dir, output_file)
+        if not trust_filename and filename != file_info.filename:
+            console.print(f"[yellow]Saving as {escape(filename)} (the shared name is not a usable file name).[/yellow]")
 
-        # Check if file already exists
-        target_path = download_dir / filename
+        # Check if file already exists. The resolved path is inside download_dir
+        # even when the portal name was absolute or contained "..".
+        target_path = ensure_within_directory(download_dir, download_dir / filename)
         if target_path.exists() and not force:
             console.print(f"[yellow]Warning: File already exists: {target_path}[/yellow]")
             if not click.confirm("Overwrite existing file?"):
@@ -73,6 +94,7 @@ async def get(shortcode: str, output_dir: Path | None, output_file: Path | None,
             target_filename=filename,
             force=force,
             auth=True,
+            trust_filename=trust_filename,
         )
 
         console.print("[green]✓ File downloaded successfully![/green]")

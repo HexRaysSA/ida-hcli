@@ -21,7 +21,7 @@ from hcli.env import ENV
 from hcli.lib.auth import get_auth_service, get_credential_headers
 from hcli.lib.console import console, stderr_console
 from hcli.lib.util.cache import DOWNLOADS_CACHE_KEY, get_cache_directory
-from hcli.lib.util.io import NoSpaceError, check_free_space
+from hcli.lib.util.io import NoSpaceError, check_free_space, ensure_within_directory, safe_download_filename
 
 
 class NotLoggedInError(Exception):
@@ -233,6 +233,7 @@ class APIClient:
         auth: bool = False,
         asset_key: str | None = None,
         cache: bool = True,
+        trust_filename: bool = False,
     ) -> str:
         """Download file with progress bar and caching.
 
@@ -244,26 +245,32 @@ class APIClient:
             auth: Use authentication
             asset_key: Full asset key (e.g., 'release/9.2/ida-pro/filename.zip') for cache path
             cache: When False, stream straight to the target and never touch the cache
+            trust_filename: Keep ``target_filename`` as given. Set only for a name the
+                user chose (``--output-file``). Server-supplied names are reduced to a
+                single component that cannot leave ``target_dir``.
         """
         target_dir = Path(target_dir).expanduser().resolve()
         target_dir.mkdir(parents=True, exist_ok=True)
 
-        # Determine filename
-        if target_filename:
+        # A name from the portal or from the URL is not a local path. ``--output-file``
+        # already picked the directory and passes only the final component.
+        if target_filename is not None and trust_filename:
             filename = target_filename
+        elif target_filename is not None:
+            filename = safe_download_filename(target_filename)
         else:
-            parsed = urlparse(url)
-            filename = Path(parsed.path).name or "download"
+            filename = safe_download_filename(Path(urlparse(url).path).name)
 
-        target_path = target_dir / filename
+        target_path = ensure_within_directory(target_dir, target_dir / filename)
 
         if not cache:
             await self._stream_to_file(url, target_path, filename, auth)
             return str(target_path)
 
-        # Use the full asset_key if provided, otherwise fall back to filename
+        # The key may contain slashes (installer layout) but must stay in the cache.
+        cache_root = get_cache_directory(DOWNLOADS_CACHE_KEY)
         cache_key = asset_key or filename
-        cache_path = get_cache_directory(DOWNLOADS_CACHE_KEY) / cache_key
+        cache_path = ensure_within_directory(cache_root, cache_root / cache_key)
         cache_path.parent.mkdir(parents=True, exist_ok=True)
 
         # Check cache

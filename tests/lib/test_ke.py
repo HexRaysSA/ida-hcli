@@ -269,6 +269,10 @@ class TestIdentityAndFilename:
             ("/%2Fetc%2Fcron.d%2Fevil", ""),
             ("/..", ""),
             ("/a%5Cb", ""),
+            # Drive-relative and trailing-space ".." are not bare filenames.
+            ("/C%3Aevil.i64", ""),
+            ("/%2e%2e%20", ""),
+            ("/notes%3Afinal.i64", ""),
             # A NUL would make the later Path.resolve() raise ValueError; reject up front.
             ("/foo%00.i64", ""),
         ],
