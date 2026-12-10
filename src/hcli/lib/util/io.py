@@ -32,6 +32,10 @@ class NoSpaceError(Exception):
 # A server-supplied name that cannot be reduced to one safe component is saved under this.
 SAFE_DOWNLOAD_FILENAME: str = "download"
 
+# Characters Windows rejects in a file name. They are not path separators, but
+# CreateFile fails on them, so a download would error instead of saving.
+_WINDOWS_ILLEGAL_FILENAME_CHARS = str.maketrans({ord(char): "_" for char in '<>:"|?*'})
+
 
 def safe_download_filename(filename: str, *, fallback: str = SAFE_DOWNLOAD_FILENAME) -> str:
     """Reduce an untrusted file name to a single path component.
@@ -42,10 +46,11 @@ def safe_download_filename(filename: str, *, fallback: str = SAFE_DOWNLOAD_FILEN
     extended-length paths are absolute. Only the final component is kept.
 
     Empty names, ``.``, ``..`` (including forms Windows normalizes into those
-    by stripping trailing dots and spaces), control characters, and a component
-    that is still absolute or contains a drive or stream separator (``:``)
-    become ``fallback``. A normal name, including spaces and a leading dot, is
-    returned unchanged.
+    by stripping trailing dots and spaces), and control characters become
+    ``fallback``. Characters Windows forbids in a file name (``*``, ``?``,
+    ``:``, and quotes or brackets) are replaced with ``_``, so the result can
+    be created on both platforms. A normal name, including spaces and a leading
+    dot, is returned unchanged.
     """
     if not filename:
         return fallback
@@ -58,8 +63,12 @@ def safe_download_filename(filename: str, *, fallback: str = SAFE_DOWNLOAD_FILEN
         return fallback
     if any(ord(char) < 32 or ord(char) == 127 for char in leaf):
         return fallback
-    # ``:`` is a drive prefix (``C:name``) or an NTFS alternate data stream.
-    if any(separator in leaf for separator in ("/", "\\", ":")):
+    if any(separator in leaf for separator in ("/", "\\")):
+        return fallback
+    # ``:`` would be an NTFS alternate data stream; ``*`` and the rest cannot
+    # be created on Windows at all.
+    leaf = leaf.translate(_WINDOWS_ILLEGAL_FILENAME_CHARS)
+    if leaf in ("", ".", ".."):
         return fallback
     return leaf
 
