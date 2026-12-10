@@ -5,6 +5,7 @@ from pathlib import Path
 import questionary
 import rich_click as click
 from questionary import Choice
+from rich.markup import escape
 from rich.prompt import Confirm
 from rich.table import Table
 
@@ -14,6 +15,7 @@ from hcli.lib.api.common import get_api_client
 from hcli.lib.commands import async_command, auth_command
 from hcli.lib.console import console, stderr_console
 from hcli.lib.constants import cli
+from hcli.lib.util.io import safe_download_filename
 
 
 @auth_command()
@@ -139,10 +141,18 @@ async def perform_download_action(selected_files: list[Asset]) -> None:
                 console.print(f"[red]✗ No download URL available for {file.filename}[/red]")
                 continue
 
+            raw_name = file.filename or ""
+            filename = safe_download_filename(raw_name)
+            if filename != raw_name:
+                console.print(
+                    f"[yellow]Saving {escape(file.code or '')} as {escape(filename)} "
+                    "(the shared name is not a usable file name).[/yellow]"
+                )
+
             downloaded_path = await client.download_file(
                 file_info.url,
                 target_dir=output_path,
-                target_filename=file.filename,
+                target_filename=filename,
                 force=False,
                 auth=True,
             )
