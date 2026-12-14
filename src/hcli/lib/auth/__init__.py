@@ -221,7 +221,7 @@ class AuthService:
             ours = self._auth_config.credentials.get(name)
             if _get_login(ours) == _get_login(loaded.credentials.get(name)):
                 stored_source = merged.credentials.get(name)
-                if ours and stored_source and _get_login(stored_source) == _get_login(ours):
+                if ours and stored_source and _is_same_account(stored_source, ours):
                     stored_source.last_used = max(stored_source.last_used, ours.last_used)
                 continue
             if ours is None:
@@ -238,7 +238,7 @@ class AuthService:
         # a command keeps its account, also when another process replaced the entry of the same name
         current = self._current_source
         stored_current = merged.credentials.get(current.name) if current else None
-        if current and stored_current and (stored_current.type, stored_current.email) == (current.type, current.email):
+        if current and stored_current and _is_same_account(stored_current, current):
             self._current_source = stored_current
         return merged.model_dump()
 
@@ -302,7 +302,7 @@ class AuthService:
         stored_source = stored.credentials.get(source.name) if stored else None
         if (
             stored_source is None
-            or (stored_source.type, stored_source.email) != (source.type, source.email)
+            or not _is_same_account(stored_source, source)
             or stored_source.refresh_token in (None, source.refresh_token)
         ):
             return False
@@ -835,6 +835,11 @@ def _parse_credentials_config(data: dict | None) -> CredentialsConfig | None:
         return CredentialsConfig(**data)
     except Exception:
         return None
+
+
+def _is_same_account(a: Credentials, b: Credentials) -> bool:
+    """Whether two credentials log in to the same account, also with different tokens."""
+    return (a.type, a.email) == (b.type, b.email)
 
 
 def _get_login(source: Credentials | None) -> tuple[str, str, str | None, str | None] | None:
