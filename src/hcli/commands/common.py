@@ -55,6 +55,7 @@ async def login_with_prompts(
         console.print("[blue]Starting OAuth login...[/blue]")
         return await auth_service.login_interactive(name=name, force=force)
 
+    # Get the last used email for suggestions
     current_email = config_store.get_string(CONFIG_LOGIN_EMAIL, "")
     email = await safe_ask_async(questionary.text("Email address", default=current_email or ""))
     try:
