@@ -75,7 +75,7 @@ def _render(check: Check) -> None:
 
 
 def _check_credentials() -> tuple[Check, bool]:
-    """Whether hcli has portal credentials (no network), which gates the Release reads.
+    """Whether hcli has portal credentials, which gates the Release reads.
 
     doctor is not an AuthCommand (a missing login is one of the things it reports), so it loads the login itself.
     """

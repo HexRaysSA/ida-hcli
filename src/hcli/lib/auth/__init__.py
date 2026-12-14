@@ -214,7 +214,7 @@ class AuthService:
         login with a spent refresh token, or bring back a login that the user removed.
         """
         assert self._auth_config is not None
-        # credentials that this version cannot read are no base for a merge, so keep the ones it loaded
+        # if hcli cannot parse the stored credentials, it keeps the ones that it loaded
         merged = _parse_credentials_config(stored) or self._auth_config.model_copy(deep=True)
         loaded = self._loaded_config
         for name in loaded.credentials.keys() | self._auth_config.credentials.keys():
@@ -271,8 +271,8 @@ class AuthService:
         """Check the stored access token with the server, and renew it if the server rejects it.
 
         Another hcli process can renew the same login at the same time. GoTrue spends a refresh
-        token when it renews a login, so before and after a rejected renewal, take the tokens that
-        the other process stored, and start again with them once.
+        token when it renews a login, so before a renewal, and again after the server rejects the
+        refresh token, take the tokens that another process stored, and start again with them once.
         """
         if source.token:
             try:
@@ -296,7 +296,10 @@ class AuthService:
             self._start_interactive_session(source, retry=False)
 
     def _take_tokens_renewed_elsewhere(self, source: Credentials) -> bool:
-        """Take the tokens of `source` that another process stored since this one loaded them."""
+        """Take the tokens of `source` that another process stored since this one loaded them.
+
+        Return False if config.json holds no other tokens for the same account.
+        """
         self._store.reload()
         stored = _parse_credentials_config(self._store.get_object(CONFIG_CREDENTIALS))
         stored_source = stored.credentials.get(source.name) if stored else None
@@ -306,7 +309,7 @@ class AuthService:
             or stored_source.refresh_token in (None, source.refresh_token)
         ):
             return False
-        # the other process changed the entry, not this one, so the merge on save must keep it
+        # mark the entry as loaded, so that the merge on save keeps the change of the other process
         loaded = self._loaded_config.credentials.get(source.name)
         for entry in (source, loaded):
             if entry is not None:
@@ -410,7 +413,7 @@ class AuthService:
         self._save_auth_config()
 
     def remove_credentials(self, name: str) -> bool:
-        """Remove an credentials, and end the server session of an interactive login."""
+        """Remove the credentials, and end the server session of an interactive login."""
         source = self._auth_config.credentials.get(name) if self._auth_config else None
         if source and source.type == CredentialType.INTERACTIVE and not self._end_server_session(source):
             logger.warning("could not end the server session of %s", source.email)
@@ -492,8 +495,10 @@ class AuthService:
         if self._current_source.type != CredentialType.INTERACTIVE:
             return False
 
+        # the server did not check the login, so hcli cannot tell if it expired
         if self._login_server_error is not None:
             return False
+
         has_login = bool(self._current_source.token or self._current_source.refresh_token)
         return has_login and (self.session is None or self.session.user is None)
 
@@ -663,7 +668,7 @@ class AuthService:
             return None
 
     def logout_current(self) -> None:
-        """Forget the current session in this process; the stored credentials stay."""
+        """Forget the current session in this process. This does not change the stored credentials."""
         self.session = None
         self.user = None
 
