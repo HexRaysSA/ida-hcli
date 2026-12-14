@@ -166,6 +166,9 @@ class LoggedOutAuth:
     def has_expired_session(self) -> bool:
         return self.expired
 
+    def get_login_server_error(self) -> None:
+        return None
+
     def get_current_credentials(self) -> None:
         return None
 

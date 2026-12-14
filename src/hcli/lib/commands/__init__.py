@@ -32,6 +32,11 @@ async def ensure_login() -> None:
     if auth_service.is_logged_in():
         return
 
+    server_error = auth_service.get_login_server_error()
+    if server_error:
+        console.print(f"[red]Cannot reach the Hex-Rays login server: {server_error}. Try again later.[/red]")
+        sys.exit(1)
+
     if not auth_service.has_expired_session():
         console.print(f"[red]You are not logged in. Use '{get_hcli_display_command()} login'.[/red]")
         sys.exit(1)
