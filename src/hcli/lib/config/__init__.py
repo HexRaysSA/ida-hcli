@@ -40,8 +40,8 @@ class ConfigStore:
         self._data: dict[str, Any] = self._read_config() or {}
         self._migrate_config()
 
-    def _reload_config(self) -> None:
-        """Load configuration from disk again before a write, unless config.json cannot be read."""
+    def reload(self) -> None:
+        """Load configuration from disk again, unless config.json cannot be read."""
         data = self._read_config()
         if data is not None:
             self._data = data
@@ -119,26 +119,26 @@ class ConfigStore:
 
     def set_string(self, key: str, value: str = ""):
         """Set string value in configuration."""
-        self._reload_config()
+        self.reload()
         self._data[key] = value
         self._save_config()
 
     def remove_string(self, key: str):
         """Remove key from configuration."""
-        self._reload_config()
+        self.reload()
         if key in self._data:
             del self._data[key]
             self._save_config()
 
     def set_object(self, key: str, value: Any):
         """Set object value in configuration."""
-        self._reload_config()
+        self.reload()
         self._data[key] = value
         self._save_config()
 
     def update_object(self, key: str, update: Callable[[Any], Any]):
         """Set an object value computed by `update` from the value that config.json holds now."""
-        self._reload_config()
+        self.reload()
         self._data[key] = update(self._data.get(key))
         self._save_config()
 

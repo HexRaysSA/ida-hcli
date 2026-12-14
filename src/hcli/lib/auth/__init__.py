@@ -267,8 +267,13 @@ class AuthService:
         if self._current_source and self._current_source.type == CredentialType.INTERACTIVE:
             self._start_interactive_session(self._current_source)
 
-    def _start_interactive_session(self, source: Credentials) -> None:
-        """Check the stored access token with the server, and renew it if the server rejects it."""
+    def _start_interactive_session(self, source: Credentials, retry: bool = True) -> None:
+        """Check the stored access token with the server, and renew it if the server rejects it.
+
+        Another hcli process can renew the same login at the same time. GoTrue spends a refresh
+        token when it renews a login, so before and after a rejected renewal, take the tokens that
+        the other process stored, and start again with them once.
+        """
         if source.token:
             try:
                 user_response = self.supabase_auth.get_user(source.token)
@@ -284,29 +289,56 @@ class AuthService:
                     self.user = user_response.user
                     self.session = GoTrueSession(access_token=source.token, refresh_token="", user=user_response.user)
                     return
-        self._refresh_current_credentials()
-
-    def _refresh_current_credentials(self) -> None:
-        """Renew the expired interactive login with its refresh token, if it has one."""
-        source = self._current_source
-        if not source or not source.refresh_token:
+        if retry and self._take_tokens_renewed_elsewhere(source):
+            self._start_interactive_session(source, retry=False)
             return
+        if self._refresh_credentials(source) is False and retry and self._take_tokens_renewed_elsewhere(source):
+            self._start_interactive_session(source, retry=False)
+
+    def _take_tokens_renewed_elsewhere(self, source: Credentials) -> bool:
+        """Take the tokens of `source` that another process stored since this one loaded them."""
+        self._store.reload()
+        stored = _parse_credentials_config(self._store.get_object(CONFIG_CREDENTIALS))
+        stored_source = stored.credentials.get(source.name) if stored else None
+        if (
+            stored_source is None
+            or (stored_source.type, stored_source.email) != (source.type, source.email)
+            or stored_source.refresh_token in (None, source.refresh_token)
+        ):
+            return False
+        # the other process changed the entry, not this one, so the merge on save must keep it
+        loaded = self._loaded_config.credentials.get(source.name)
+        for entry in (source, loaded):
+            if entry is not None:
+                entry.token = stored_source.token
+                entry.refresh_token = stored_source.refresh_token
+        logger.debug("using the login of %s that another process renewed", source.email)
+        return True
+
+    def _refresh_credentials(self, source: Credentials) -> bool | None:
+        """Renew the expired interactive login with its refresh token, if it has one.
+
+        Return True if the login is renewed, False if the server rejected the refresh token,
+        and None if hcli did not ask the server or the server failed.
+        """
+        if not source.refresh_token:
+            return None
         # the server spends the refresh token, so hcli must be able to store its replacement
         if not self._store.is_writable():
             logger.debug("cannot renew the login of %s: the config is read-only", source.email)
-            return
+            return None
         try:
             session = self.supabase_auth.refresh_session(source.refresh_token)
         except httpx.HTTPStatusError as e:
             # GoTrue rejects a refresh token that is spent, revoked or unknown with 400
             if e.response.status_code == 400:
                 logger.debug("could not renew the login of %s: %s", source.email, e)
-            else:
-                self._set_login_server_error(source, e)
-            return
+                return False
+            self._set_login_server_error(source, e)
+            return None
         except (httpx.HTTPError, KeyError, ValueError) as e:
             self._set_login_server_error(source, e)
-            return
+            return None
 
         source.token = session.access_token
         source.refresh_token = session.refresh_token
@@ -321,6 +353,7 @@ class AuthService:
         self.session = session
         self.user = session.user
         logger.debug("renewed the login of %s", source.email)
+        return True
 
     def _set_login_server_error(self, source: Credentials, error: Exception) -> None:
         if isinstance(error, httpx.HTTPStatusError):
