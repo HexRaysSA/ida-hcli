@@ -39,7 +39,7 @@ async def ensure_login() -> None:
     current_source = auth_service.get_current_credentials()
     email = current_source.email if current_source else "unknown"
     expired_message = f"[red]Your session {email} has expired, use '{get_hcli_display_command()} login'.[/red]"
-    if not _can_prompt():
+    if not _can_prompt() or not auth_service.can_store_credentials():
         console.print(expired_message)
         sys.exit(1)
 

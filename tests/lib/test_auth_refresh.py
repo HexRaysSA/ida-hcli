@@ -282,3 +282,50 @@ def test_new_login_for_same_email_ends_previous_session(gotrue, tmp_path):
     assert previous_session not in gotrue.refresh_tokens.values()
     stored = _stored_login(tmp_path)
     assert gotrue.refresh_tokens.get(str(stored.refresh_token)) is not None
+
+
+@pytest.mark.skipif(os.name != "posix" or os.geteuid() == 0, reason="POSIX permissions that bind the user")
+def test_new_login_that_cannot_be_saved_keeps_previous_session(gotrue, tmp_path):
+    login = gotrue.issue()
+    _store_login(tmp_path, login["access_token"], login["refresh_token"])
+    service = _service(gotrue, tmp_path)
+    previous_session = gotrue.access_tokens[login["access_token"]]
+    (tmp_path / "config.json").chmod(0o400)
+    tmp_path.chmod(0o500)
+    try:
+        service.verify_otp(EMAIL, "123456")
+    finally:
+        tmp_path.chmod(0o700)
+
+    assert previous_session in gotrue.refresh_tokens.values()
+
+
+def test_process_keeps_its_account_when_another_process_replaces_the_entry(gotrue, tmp_path):
+    login = gotrue.issue()
+    _store_login(tmp_path, login["access_token"], login["refresh_token"])
+    long_running = _service(gotrue, tmp_path)
+    other = _service(gotrue, tmp_path)
+    other.remove_credentials(EMAIL)
+    other.add_credentials(Credentials.create_credentials(EMAIL, CredentialType.KEY, "api-key", "other@example.com"))
+
+    long_running.get_user()
+
+    current = long_running.get_current_credentials()
+    assert current is not None
+    assert (current.type, current.email) == (CredentialType.INTERACTIVE, EMAIL)
+
+
+def test_save_keeps_logins_when_stored_credentials_do_not_parse(gotrue, tmp_path):
+    first = gotrue.issue()
+    _store_login(tmp_path, first["access_token"], first["refresh_token"])
+    second = gotrue.issue(email="other@example.com")
+    _store_login(tmp_path, second["access_token"], second["refresh_token"], email="other@example.com", default=False)
+    service = _service(gotrue, tmp_path)
+    ConfigStore(tmp_path).set_object(CONFIG_CREDENTIALS, {"credentials": "not credentials"})
+
+    service.set_default_credentials("other@example.com")
+
+    data = ConfigStore(tmp_path).get_object(CONFIG_CREDENTIALS)
+    assert data is not None
+    stored = CredentialsConfig(**data)
+    assert (sorted(stored.credentials), stored.default) == (sorted([EMAIL, "other@example.com"]), "other@example.com")

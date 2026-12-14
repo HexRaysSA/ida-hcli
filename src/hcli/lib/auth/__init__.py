@@ -192,7 +192,7 @@ class AuthService:
 
     def _load_auth_config(self) -> None:
         """Load credentials configuration."""
-        self._auth_config = _parse_credentials_config(self._store.get_object(CONFIG_CREDENTIALS))
+        self._auth_config = _parse_credentials_config(self._store.get_object(CONFIG_CREDENTIALS)) or CredentialsConfig()
         self._loaded_config = self._auth_config.model_copy(deep=True)
 
     def _save_auth_config(self) -> None:
@@ -212,7 +212,8 @@ class AuthService:
         login with a spent refresh token, or bring back a login that the user removed.
         """
         assert self._auth_config is not None
-        merged = _parse_credentials_config(stored)
+        # credentials that this version cannot read are no base for a merge, so keep the ones it loaded
+        merged = _parse_credentials_config(stored) or self._auth_config.model_copy(deep=True)
         loaded = self._loaded_config
         for name in loaded.credentials.keys() | self._auth_config.credentials.keys():
             ours = self._auth_config.credentials.get(name)
@@ -229,8 +230,11 @@ class AuthService:
 
         self._auth_config = merged
         self._loaded_config = merged.model_copy(deep=True)
-        if self._current_source and self._current_source.name in merged.credentials:
-            self._current_source = merged.credentials[self._current_source.name]
+        # a command keeps its account, also when another process replaced the entry of the same name
+        current = self._current_source
+        stored_current = merged.credentials.get(current.name) if current else None
+        if current and stored_current and (stored_current.type, stored_current.email) == (current.type, current.email):
+            self._current_source = stored_current
         return merged.model_dump()
 
     def _load_current_credentials(self) -> None:
@@ -299,6 +303,10 @@ class AuthService:
         self.session = session
         self.user = session.user
         logger.debug("renewed the login of %s", source.email)
+
+    def can_store_credentials(self) -> bool:
+        """Whether hcli can save a new login, e.g. False on a read-only config mount."""
+        return self._store.is_writable()
 
     def force_credentials(self, name: str) -> bool:
         """Force a specific credentials for this session."""
@@ -515,15 +523,18 @@ class AuthService:
             existing_source = self._auth_config.find_credentials_by_email_and_type(email, CredentialType.INTERACTIVE)
 
         if existing_source:
-            # the new login has its own session, so end the old one that copies of config.json may hold
-            if existing_source.token != token and not self._end_server_session(existing_source):
-                logger.debug("the previous session of %s may still be active", email)
+            previous = existing_source.model_copy()
 
             # Update existing credentials with new token
             existing_source.token = token
             existing_source.refresh_token = refresh_token
             existing_source.update_last_used()
             self._save_auth_config()
+
+            # the new login has its own session, so end the old one that copies of config.json may hold;
+            # only after the save, so that a failed save leaves the user with the old login
+            if previous.token != token and not self._end_server_session(previous):
+                logger.debug("the previous session of %s may still be active", email)
 
             # Set as current/default
             self._current_source = existing_source
@@ -778,14 +789,14 @@ class AuthService:
             console.print("Login timeout or failed")
 
 
-def _parse_credentials_config(data: dict | None) -> CredentialsConfig:
-    """Parse the stored credentials, or return empty credentials if they are missing or invalid."""
+def _parse_credentials_config(data: dict | None) -> CredentialsConfig | None:
+    """Parse the stored credentials: empty if there are none, None if they are invalid."""
     if not data:
         return CredentialsConfig()
     try:
         return CredentialsConfig(**data)
     except Exception:
-        return CredentialsConfig()
+        return None
 
 
 def _get_login(source: Credentials | None) -> tuple[str, str, str | None, str | None] | None:
