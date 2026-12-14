@@ -47,9 +47,9 @@ class ConfigStore:
             self._data = data
 
     def _read_config(self) -> dict[str, Any] | None:
-        """Read config.json, or return None if it is missing or cannot be read."""
+        """Read config.json, or return None if it cannot be read."""
         if not self._config_file.exists():
-            return None
+            return {}
         # fix a config that an older version wrote with umask-default permissions
         _make_private(self._config_dir)
         _make_private(self._config_file)

@@ -30,7 +30,7 @@ The refresh token works until you log out, so keep `config.json` private and do 
 hcli logout
 ```
 
-`hcli logout` ends the session on the Hex-Rays server and removes the stored tokens. After that, copies of the old `config.json` cannot get new access tokens.
+`hcli logout` ends the session on the Hex-Rays server and removes the stored tokens. After that, copies of the old `config.json` cannot get new access tokens, unless HCLI warns that it could not end the session.
 
 ## API Key Authentication
 

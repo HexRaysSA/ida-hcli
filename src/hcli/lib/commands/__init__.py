@@ -50,9 +50,11 @@ async def ensure_login() -> None:
 
     # a login makes its credentials the default, but this command must keep the credentials it started with
     default_name = auth_service.get_default_credentials_name()
-    source = await login_with_prompts(auth_service)
-    if default_name:
-        auth_service.set_default_credentials(default_name)
+    try:
+        source = await login_with_prompts(auth_service)
+    finally:
+        if default_name:
+            auth_service.set_default_credentials(default_name)
     if auth_service.is_logged_in():
         return
     if source and source.email != email:
