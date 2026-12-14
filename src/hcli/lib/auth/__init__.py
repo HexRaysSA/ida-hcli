@@ -10,7 +10,7 @@ from urllib.parse import urlencode
 import httpx
 
 from hcli.env import ENV, OAUTH_REDIRECT_URL, OAUTH_SERVER_PORT
-from hcli.lib.config import config_store
+from hcli.lib.config import ConfigStore, config_store
 from hcli.lib.constants.auth import (
     CONFIG_CREDENTIALS,
     Credentials,
@@ -90,6 +90,31 @@ class GoTrueClient:
         qs = {"provider": provider, "redirect_to": redirect_to, **query_params}
         return GoTrueOAuthResponse(url=f"{self.base_url}/authorize?{urlencode(qs)}")
 
+    def refresh_session(self, refresh_token: str) -> GoTrueSession:
+        """Exchange a refresh token for a new session.
+
+        GoTrue rotates refresh tokens: after this call, `refresh_token` is spent and
+        the returned session holds its replacement.
+
+        Raises:
+            httpx.HTTPStatusError: if the server rejects the refresh token.
+        """
+        resp = httpx.post(
+            f"{self.base_url}/token",
+            params={"grant_type": "refresh_token"},
+            json={"refresh_token": refresh_token},
+            headers=self._headers(self.anon_key),
+        )
+        resp.raise_for_status()
+        data = resp.json()
+        email = (data.get("user") or {}).get("email")
+        self._session = GoTrueSession(
+            access_token=data["access_token"],
+            refresh_token=data["refresh_token"],
+            user=GoTrueUser(email=email) if email else None,
+        )
+        return self._session
+
     def sign_in_with_otp(self, params: dict) -> None:
         resp = httpx.post(f"{self.base_url}/otp", json=params, headers=self._headers())
         resp.raise_for_status()
@@ -115,14 +140,12 @@ class AuthService:
 
     _instance: "AuthService | None" = None
 
-    def __init__(self):
-        if AuthService._instance is not None:
-            raise RuntimeError("AuthService is a singleton. Use AuthService.instance")
-
-        self.supabase_auth = GoTrueClient(
+    def __init__(self, supabase_auth: GoTrueClient | None = None, store: ConfigStore | None = None):
+        self.supabase_auth = supabase_auth or GoTrueClient(
             base_url=f"{ENV.HCLI_SUPABASE_URL}/auth/v1",
             anon_key=ENV.HCLI_SUPABASE_ANON_KEY,
         )
+        self._store = store or config_store
 
         # Current session state (for active interactive auth)
         self.session: GoTrueSession | None = None
@@ -161,7 +184,7 @@ class AuthService:
 
     def _load_auth_config(self) -> None:
         """Load credentials configuration."""
-        config_data = config_store.get_object(CONFIG_CREDENTIALS)
+        config_data = self._store.get_object(CONFIG_CREDENTIALS)
         if config_data:
             try:
                 self._auth_config = CredentialsConfig(**config_data)
@@ -173,7 +196,7 @@ class AuthService:
     def _save_auth_config(self) -> None:
         """Save credentials configuration."""
         if self._auth_config:
-            config_store.set_object(CONFIG_CREDENTIALS, self._auth_config.model_dump())
+            self._store.set_object(CONFIG_CREDENTIALS, self._auth_config.model_dump())
 
     def _load_current_credentials(self) -> None:
         """Load the current active credentials."""
@@ -207,6 +230,32 @@ class AuthService:
                         )
             except Exception:
                 pass
+            if self.session is None:
+                self._refresh_current_credentials()
+
+    def _refresh_current_credentials(self) -> None:
+        """Renew the expired interactive login with its refresh token, if it has one."""
+        source = self._current_source
+        if not source or not source.refresh_token:
+            return
+        # the server spends the refresh token, so its replacement must reach the disk
+        if not self._store.is_writable():
+            logger.debug("cannot renew the login of %s: the config is read-only", source.email)
+            return
+        try:
+            session = self.supabase_auth.refresh_session(source.refresh_token)
+        except (httpx.HTTPError, KeyError, ValueError) as e:
+            logger.debug("could not renew the login of %s: %s", source.email, e)
+            return
+
+        source.token = session.access_token
+        source.refresh_token = session.refresh_token
+        self._save_auth_config()
+        self.session = session
+        if session.user is None:
+            session.user = GoTrueUser(email=source.email)
+        self.user = session.user
+        logger.debug("renewed the login of %s", source.email)
 
     def force_credentials(self, name: str) -> bool:
         """Force a specific credentials for this session."""
@@ -389,7 +438,7 @@ class AuthService:
 
     # Auth flow methods (updated for multi-source)
     def _create_or_update_interactive_credentials(
-        self, email: str, token: str, name: str | None = None
+        self, email: str, token: str, refresh_token: str | None, name: str | None = None
     ) -> Credentials | None:
         """Create new or update existing interactive credentials for the given email."""
         # Check if interactive credentials already exist for this email
@@ -400,6 +449,7 @@ class AuthService:
         if existing_source:
             # Update existing credentials with new token
             existing_source.token = token
+            existing_source.refresh_token = refresh_token
             existing_source.update_last_used()
             self._save_auth_config()
 
@@ -414,7 +464,9 @@ class AuthService:
             source_name = self.generate_unique_name(source_name)
 
             # Create new credentials
-            source = Credentials.create_credentials(source_name, CredentialType.INTERACTIVE, token, email)
+            source = Credentials.create_credentials(
+                source_name, CredentialType.INTERACTIVE, token, email, refresh_token=refresh_token
+            )
             self.add_credentials(source)
 
             # Set as current/default
@@ -427,9 +479,9 @@ class AuthService:
         """Login using OAuth flow and create new credentials."""
         await self._login_flow(prompt=force)
         if self.is_logged_in() and self.session and self.session.user:
-            email = self.session.user.email
-            token = self.session.access_token if self.session else ""
-            return self._create_or_update_interactive_credentials(email, token, name)
+            return self._create_or_update_interactive_credentials(
+                self.session.user.email, self.session.access_token, self.session.refresh_token or None, name
+            )
         return None
 
     async def login_otp(self, email: str, name: str | None = None, force: bool = False) -> bool:
@@ -451,8 +503,9 @@ class AuthService:
                 self.user = session.user
                 self.session = session
 
-                token = session.access_token
-                return self._create_or_update_interactive_credentials(email, token, name)
+                return self._create_or_update_interactive_credentials(
+                    email, session.access_token, session.refresh_token or None, name
+                )
         except Exception:
             pass
         return None

@@ -28,8 +28,8 @@ def _make_private(path: Path) -> None:
 class ConfigStore:
     """Cross-platform configuration storage for hcli."""
 
-    def __init__(self):
-        self._config_dir = Path(user_config_dir("hcli", "hex-rays"))
+    def __init__(self, config_dir: Path | None = None):
+        self._config_dir = config_dir or Path(user_config_dir("hcli", "hex-rays"))
         self._config_file = self._config_dir / "config.json"
         self._data: dict[str, Any] = {}
         self._load_config()
@@ -91,6 +91,14 @@ class ConfigStore:
                 self._data[new_key] = self._data[old_key]
                 del self._data[old_key]
 
+    def is_writable(self) -> bool:
+        """Whether a write can replace config.json, e.g. False on a read-only mount."""
+        target = self._config_file.resolve()
+        if target.exists() and not os.access(target, os.W_OK):
+            return False
+        directory = target.parent if target.parent.exists() else self._config_dir.parent
+        return os.access(directory, os.W_OK)
+
     def has(self, key: str) -> bool:
         """Check if key exists in configuration."""
         return key in self._data and self._data[key] is not None
@@ -101,17 +109,20 @@ class ConfigStore:
 
     def set_string(self, key: str, value: str = ""):
         """Set string value in configuration."""
+        self._load_config()
         self._data[key] = value
         self._save_config()
 
     def remove_string(self, key: str):
         """Remove key from configuration."""
+        self._load_config()
         if key in self._data:
             del self._data[key]
             self._save_config()
 
     def set_object(self, key: str, value: Any):
         """Set object value in configuration."""
+        self._load_config()
         self._data[key] = value
         self._save_config()
 

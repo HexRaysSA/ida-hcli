@@ -29,13 +29,29 @@ class Credentials(BaseModel):
 
     # Type-specific data
     token: str | None = None  # For INTERACTIVE type
+    refresh_token: str | None = None  # renews an expired INTERACTIVE token without a new login
 
     @classmethod
-    def create_credentials(cls, name: str, credential_type: str, token: str, email: str | None = None) -> "Credentials":
+    def create_credentials(
+        cls,
+        name: str,
+        credential_type: str,
+        token: str,
+        email: str | None = None,
+        refresh_token: str | None = None,
+    ) -> "Credentials":
         """Create a new API key credentials."""
         now = datetime.now(tz=timezone.utc).isoformat() + "Z"
 
-        return cls(name=name, type=credential_type, email=email or "", token=token, created_at=now, last_used=now)
+        return cls(
+            name=name,
+            type=credential_type,
+            email=email or "",
+            token=token,
+            refresh_token=refresh_token,
+            created_at=now,
+            last_used=now,
+        )
 
     @property
     def label(self) -> str:

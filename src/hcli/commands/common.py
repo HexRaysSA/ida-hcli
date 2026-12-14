@@ -1,10 +1,14 @@
 from __future__ import annotations
 
 import questionary
+import rich_click as click
 
 from hcli.lib.api.customer import Customer, customer
+from hcli.lib.auth import AuthService
+from hcli.lib.config import config_store
 from hcli.lib.console import console
 from hcli.lib.constants import cli
+from hcli.lib.constants.auth import CONFIG_LOGIN_EMAIL, Credentials
 
 EXIT_MESSAGES: list[str] = []
 
@@ -28,6 +32,47 @@ async def safe_ask_async(questionary_obj, exit_message: str = "Operation cancell
     except KeyboardInterrupt:
         console.print(f"\n[yellow]{exit_message}[/yellow]")
         raise SystemExit(0)
+
+
+async def login_with_prompts(
+    auth_service: AuthService, name: str | None = None, force: bool = False
+) -> Credentials | None:
+    """Ask for a login method, log in with it, and return the new credentials, or None if the login failed.
+
+    Raises:
+        click.Abort: if the one-time code cannot be sent or checked.
+    """
+    selected = await safe_ask_async(
+        questionary.select(
+            "Choose login method:",
+            choices=["Google OAuth", "Email (OTP)"],
+            default="Google OAuth",
+            style=cli.SELECT_STYLE,
+        )
+    )
+
+    if selected == "Google OAuth":
+        console.print("[blue]Starting OAuth login...[/blue]")
+        return await auth_service.login_interactive(name=name, force=force)
+
+    current_email = config_store.get_string(CONFIG_LOGIN_EMAIL, "")
+    email = await safe_ask_async(questionary.text("Email address", default=current_email or ""))
+    try:
+        console.print(f"[blue]Sending OTP to {email}...[/blue]")
+        await auth_service.login_otp(email, name=name, force=force)
+
+        otp = await safe_ask_async(questionary.text("Enter the code received by email"))
+
+        source = auth_service.verify_otp(email, otp, name=name)
+        if source:
+            config_store.set_string(CONFIG_LOGIN_EMAIL, email)
+            console.print("[green]Login successful![/green]")
+        else:
+            console.print("[red]Login failed. Invalid OTP.[/red]")
+        return source
+    except Exception as e:
+        console.print(f"[red]Login failed: {e}[/red]")
+        raise click.Abort()
 
 
 def exit_with_messages(code: int = 1) -> None:

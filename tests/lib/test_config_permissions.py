@@ -7,8 +7,8 @@ from pathlib import Path
 
 import pytest
 
-import hcli.lib.config as config_module
 from hcli.env import ENV
+from hcli.lib.config import ConfigStore
 
 pytestmark = pytest.mark.skipif(os.name != "posix", reason="POSIX file permissions")
 
@@ -18,9 +18,8 @@ def _mode(path: Path) -> int:
 
 
 @pytest.fixture
-def config_dir(tmp_path, monkeypatch):
+def config_dir(tmp_path):
     path = tmp_path / "hcli"
-    monkeypatch.setattr(config_module, "user_config_dir", lambda *args, **kwargs: str(path))
     old_umask = os.umask(0o022)
     try:
         yield path
@@ -33,7 +32,7 @@ def test_save_makes_config_private(config_dir, dir_exists):
     if dir_exists:
         config_dir.mkdir(mode=0o755)
 
-    config_module.ConfigStore().set_string("hcli.credentials", "secret")
+    ConfigStore(config_dir).set_string("hcli.credentials", "secret")
 
     config_file = config_dir / "config.json"
     assert _mode(config_dir) == 0o700
@@ -53,7 +52,7 @@ def test_load_makes_existing_config_private(config_dir):
     )
     before = config_file.stat().st_mtime_ns
 
-    store = config_module.ConfigStore()
+    store = ConfigStore(config_dir)
 
     assert store.get_string("hcli.credentials") == "secret"
     assert config_file.stat().st_mtime_ns == before
@@ -68,7 +67,7 @@ def test_save_keeps_symlinked_config(config_dir, tmp_path):
     config_dir.mkdir()
     (config_dir / "config.json").symlink_to(real_file)
 
-    config_module.ConfigStore().set_string("hcli.credentials", "secret")
+    ConfigStore(config_dir).set_string("hcli.credentials", "secret")
 
     assert (config_dir / "config.json").is_symlink()
     assert json.loads(real_file.read_text())["hcli.credentials"] == "secret"

@@ -3,13 +3,10 @@ from __future__ import annotations
 import questionary
 import rich_click as click
 
-from hcli.commands.common import safe_ask_async
+from hcli.commands.common import login_with_prompts, safe_ask_async
 from hcli.lib.auth import get_auth_service
 from hcli.lib.commands import async_command
-from hcli.lib.config import config_store
 from hcli.lib.console import console
-from hcli.lib.constants import cli
-from hcli.lib.constants.auth import CONFIG_LOGIN_EMAIL
 
 
 @click.command()
@@ -47,41 +44,7 @@ async def login(force: bool, name: str | None) -> None:
         if not add_another:
             return
 
-    # Get the last used email for suggestions
-    current_email = config_store.get_string(CONFIG_LOGIN_EMAIL, "")
-
-    # Choose authentication method
-    choices = ["Google OAuth", "Email (OTP)"]
-    selected = await safe_ask_async(
-        questionary.select("Choose login method:", choices=choices, default="Google OAuth", style=cli.SELECT_STYLE)
-    )
-
-    source = None
-
-    if selected == "Google OAuth":
-        # Google OAuth login
-        console.print("[blue]Starting OAuth login...[/blue]")
-        source = await auth_service.login_interactive(name=name, force=force)
-
-    elif selected == "Email (OTP)":
-        # Email OTP login
-        email = await safe_ask_async(questionary.text("Email address", default=current_email or ""))
-
-        try:
-            console.print(f"[blue]Sending OTP to {email}...[/blue]")
-            await auth_service.login_otp(email, name=name, force=force)
-
-            otp = await safe_ask_async(questionary.text("Enter the code received by email"))
-
-            source = auth_service.verify_otp(email, otp, name=name)
-            if source:
-                config_store.set_string(CONFIG_LOGIN_EMAIL, email)
-                console.print("[green]Login successful![/green]")
-            else:
-                console.print("[red]Login failed. Invalid OTP.[/red]")
-        except Exception as e:
-            console.print(f"[red]Login failed: {e}[/red]")
-            raise click.Abort()
+    source = await login_with_prompts(auth_service, name=name, force=force)
 
     # Show results
     if source:
