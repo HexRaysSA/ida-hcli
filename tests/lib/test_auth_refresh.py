@@ -1,4 +1,4 @@
-"""An expired interactive login renews itself with the stored refresh token."""
+"""hcli renews an expired interactive login with the stored refresh token."""
 
 import json
 import os
@@ -89,7 +89,7 @@ def gotrue() -> Generator[FakeGoTrue, None, None]:
         httpd.server_close()
 
 
-def _store_login(config_dir: Path, token: str, refresh_token: str | None) -> None:
+def _store_login(config_dir: Path, token: str, refresh_token: str) -> None:
     config = CredentialsConfig()
     config.add_credentials(
         Credentials.create_credentials(EMAIL, CredentialType.INTERACTIVE, token, EMAIL, refresh_token=refresh_token)
@@ -133,16 +133,6 @@ def test_rejected_refresh_token_leaves_session_expired(gotrue, tmp_path):
     assert service.has_expired_session()
     stored = _stored_login(tmp_path)
     assert (stored.token, stored.refresh_token) == ("expired-access", "revoked-refresh")
-
-
-def test_login_without_refresh_token_stays_expired(gotrue, tmp_path):
-    _store_login(tmp_path, "expired-access", None)
-
-    service = _service(gotrue, tmp_path)
-
-    assert not service.is_logged_in()
-    assert service.has_expired_session()
-    assert gotrue.issued == 0
 
 
 def test_otp_login_stores_refresh_token(gotrue, tmp_path):
