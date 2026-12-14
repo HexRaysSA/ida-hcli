@@ -362,6 +362,39 @@ def find_candidate_virtual_envs() -> list[VenvCandidate]:
     return candidates
 
 
+def get_path_without_hcli_environment(path: str, hcli_prefix: Path) -> str:
+    """Remove the scripts directories of HCLI's own virtualenv and of uv cache environments from a PATH value.
+
+    `uv run` and `uvx` put HCLI's environment first on PATH. A child process
+    that searches PATH for `python3`, such as IDAPython 9.6 when no Python is
+    configured, then finds HCLI's interpreter instead of the one that the
+    child finds when the user starts it from a shell.
+    """
+    try:
+        own_prefix = hcli_prefix.resolve()
+    except OSError:
+        own_prefix = hcli_prefix
+
+    kept: list[str] = []
+    for entry in path.split(os.pathsep):
+        if not entry:
+            continue
+
+        entry_path = Path(entry)
+        venv_root = entry_path.parent
+        if entry_path.name in ("bin", "Scripts") and (venv_root / "pyvenv.cfg").is_file():
+            try:
+                resolved = venv_root.resolve()
+            except OSError:
+                resolved = venv_root
+            if resolved == own_prefix or is_uv_cache_virtual_env(venv_root):
+                continue
+
+        kept.append(entry)
+
+    return os.pathsep.join(kept)
+
+
 def resolve_user_virtual_env() -> Path | None:
     """Resolve the user's activated virtual environment.
 
