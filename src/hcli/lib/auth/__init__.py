@@ -165,6 +165,8 @@ class AuthService:
         self._loaded_config = CredentialsConfig()
         self._current_source: Credentials | None = None
         self._forced_credentials: str | None = None  # For --auth-source override
+        # why the login server could not check the current login, e.g. an outage
+        self._login_server_error: str | None = None
 
     @classmethod
     def instance(cls) -> "AuthService":
@@ -245,6 +247,7 @@ class AuthService:
         # a session belongs to the credentials it came from, never to the ones loaded now
         self.session = None
         self.user = None
+        self._login_server_error = None
         if not self._auth_config:
             return
 
@@ -262,21 +265,26 @@ class AuthService:
 
         # Initialize session for interactive sources
         if self._current_source and self._current_source.type == CredentialType.INTERACTIVE:
+            self._start_interactive_session(self._current_source)
+
+    def _start_interactive_session(self, source: Credentials) -> None:
+        """Check the stored access token with the server, and renew it if the server rejects it."""
+        if source.token:
             try:
-                if self._current_source.token:
-                    # Validate the stored token against the server
-                    user_response = self.supabase_auth.get_user(self._current_source.token)
-                    if user_response and user_response.user:
-                        self.user = user_response.user
-                        self.session = GoTrueSession(
-                            access_token=self._current_source.token,
-                            refresh_token="",
-                            user=user_response.user,
-                        )
-            except Exception:
-                pass
-            if self.session is None:
-                self._refresh_current_credentials()
+                user_response = self.supabase_auth.get_user(source.token)
+            except httpx.HTTPStatusError as e:
+                if e.response.status_code not in (401, 403):
+                    self._set_login_server_error(source, e)
+                    return
+            except (httpx.HTTPError, ValueError) as e:
+                self._set_login_server_error(source, e)
+                return
+            else:
+                if user_response.user:
+                    self.user = user_response.user
+                    self.session = GoTrueSession(access_token=source.token, refresh_token="", user=user_response.user)
+                    return
+        self._refresh_current_credentials()
 
     def _refresh_current_credentials(self) -> None:
         """Renew the expired interactive login with its refresh token, if it has one."""
@@ -289,8 +297,15 @@ class AuthService:
             return
         try:
             session = self.supabase_auth.refresh_session(source.refresh_token)
+        except httpx.HTTPStatusError as e:
+            # GoTrue rejects a refresh token that is spent, revoked or unknown with 400
+            if e.response.status_code == 400:
+                logger.debug("could not renew the login of %s: %s", source.email, e)
+            else:
+                self._set_login_server_error(source, e)
+            return
         except (httpx.HTTPError, KeyError, ValueError) as e:
-            logger.debug("could not renew the login of %s: %s", source.email, e)
+            self._set_login_server_error(source, e)
             return
 
         source.token = session.access_token
@@ -306,6 +321,18 @@ class AuthService:
         self.session = session
         self.user = session.user
         logger.debug("renewed the login of %s", source.email)
+
+    def _set_login_server_error(self, source: Credentials, error: Exception) -> None:
+        if isinstance(error, httpx.HTTPStatusError):
+            reason = f"HTTP {error.response.status_code}"
+        else:
+            reason = str(error) or type(error).__name__
+        logger.debug("could not check the login of %s: %s", source.email, error)
+        self._login_server_error = reason
+
+    def get_login_server_error(self) -> str | None:
+        """Why the login server could not check the current login, or None if it answered."""
+        return self._login_server_error
 
     def can_store_credentials(self) -> bool:
         """Whether hcli can save a new login, e.g. False on a read-only config mount."""
@@ -414,27 +441,8 @@ class AuthService:
 
         if self._current_source.type == CredentialType.KEY:
             return bool(self._current_source.token)
-        elif self._current_source.type == CredentialType.INTERACTIVE:
-            # For interactive auth, check if session is valid by attempting to get user
-            if self.session is not None and self.session.user is not None:
-                return True
-            # If we have credentials but no valid session, try to refresh
-            if self._current_source.token:
-                try:
-                    user_response = self.supabase_auth.get_user(self._current_source.token)
-                    if user_response and user_response.user:
-                        self.user = user_response.user
-                        self.session = GoTrueSession(
-                            access_token=self._current_source.token,
-                            refresh_token="",
-                            user=user_response.user,
-                        )
-                        return True
-                except Exception:
-                    # Token exists but is expired/invalid
-                    return False
-            return False
 
+        # an interactive login has a session only after the server accepted it
         return False
 
     def has_expired_session(self) -> bool:
@@ -451,16 +459,10 @@ class AuthService:
         if self._current_source.type != CredentialType.INTERACTIVE:
             return False
 
-        # Has credentials but session is invalid/expired
-        if self._current_source.token and (self.session is None or self.session.user is None):
-            try:
-                # Try to verify if token is actually expired
-                user_response = self.supabase_auth.get_user(self._current_source.token)
-                return user_response is None or user_response.user is None
-            except Exception:
-                return True
-
-        return False
+        if self._login_server_error is not None:
+            return False
+        has_login = bool(self._current_source.token or self._current_source.refresh_token)
+        return has_login and (self.session is None or self.session.user is None)
 
     def get_auth_type(self) -> dict[str, str]:
         """Get the type of authentication being used."""

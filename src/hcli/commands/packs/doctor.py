@@ -24,7 +24,7 @@ from hcli.env import ENV
 from hcli.lib.auth import get_auth_service
 from hcli.lib.commands import async_command
 from hcli.lib.console import console, print_json
-from hcli.lib.packs.errors import CredentialsError, PacksError, ReleaseUnavailableError
+from hcli.lib.packs.errors import CredentialsError, NetworkError, PacksError, ReleaseUnavailableError
 from hcli.lib.packs.install import resolve_sig_dir
 from hcli.lib.packs.models import PackFormat
 from hcli.lib.packs.repository import PackRepository, RepoBackend
@@ -83,7 +83,11 @@ def _check_credentials() -> tuple[Check, bool]:
     auth.ensure_initialized()
     if auth.is_logged_in():
         return Check("credentials", Status.OK, "logged in"), True
-    if auth.has_expired_session():
+    error: PacksError
+    server_error = auth.get_login_server_error()
+    if server_error:
+        error = NetworkError(f"Cannot reach the Hex-Rays login server: {server_error}.", "try again later")
+    elif auth.has_expired_session():
         error = CredentialsError("Your portal session has expired.", "log in again with `hcli login`")
     else:
         error = CredentialsError("Not logged in to the portal.", "log in with `hcli login`, or set HCLI_API_KEY")

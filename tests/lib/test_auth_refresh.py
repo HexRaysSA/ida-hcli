@@ -2,6 +2,7 @@
 
 import json
 import os
+import socket
 import threading
 from collections.abc import Generator
 from dataclasses import dataclass, field
@@ -30,6 +31,8 @@ class FakeGoTrue:
     refresh_tokens: dict[str, int] = field(default_factory=dict)
     session_emails: dict[int, str] = field(default_factory=dict)
     logout_scopes: list[str] = field(default_factory=list)
+    # paths that fail with a status code, like a server outage
+    failures: dict[str, int] = field(default_factory=dict)
     issued: int = 0
 
     def issue(self, email: str = EMAIL, session: int | None = None) -> dict:
@@ -60,14 +63,24 @@ def _handler(fake: FakeGoTrue) -> type[BaseHTTPRequestHandler]:
         def _session(self) -> int | None:
             return fake.access_tokens.get(self.headers.get("Authorization", "").removeprefix("Bearer "))
 
+        def _fail(self) -> bool:
+            status = fake.failures.get(urlparse(self.path).path)
+            if status is not None:
+                self._reply(status, {"msg": "unavailable"})
+            return status is not None
+
         def do_GET(self) -> None:
+            if self._fail():
+                return
             session = self._session()
             if urlparse(self.path).path == "/auth/v1/user" and session is not None:
                 self._reply(200, {"email": fake.session_emails[session]})
             else:
-                self._reply(401, {"msg": "invalid JWT"})
+                self._reply(403, {"error_code": "bad_jwt", "msg": "invalid JWT"})
 
         def do_POST(self) -> None:
+            if self._fail():
+                return
             url = urlparse(self.path)
             length = int(self.headers.get("Content-Length") or 0)
             body = json.loads(self.rfile.read(length)) if length else {}
@@ -342,3 +355,32 @@ def test_command_saves_last_used_time(gotrue, tmp_path):
     _service(gotrue, tmp_path).get_user()
 
     assert _stored_login(tmp_path).last_used > "2020-01-01T00:00:00+00:00Z"
+
+
+@pytest.mark.parametrize("path", ["/auth/v1/user", "/auth/v1/token"])
+def test_login_server_error_is_not_an_expired_session(gotrue, tmp_path, path):
+    login = gotrue.issue()
+    gotrue.access_tokens.pop(login["access_token"])
+    _store_login(tmp_path, login["access_token"], login["refresh_token"])
+    gotrue.failures[path] = 503
+
+    service = _service(gotrue, tmp_path)
+
+    assert not service.is_logged_in()
+    assert not service.has_expired_session()
+    assert "503" in str(service.get_login_server_error())
+    assert _stored_login(tmp_path).refresh_token == login["refresh_token"]
+
+
+def test_unreachable_login_server_is_not_an_expired_session(tmp_path):
+    with socket.socket() as sock:
+        sock.bind(("127.0.0.1", 0))
+        closed_url = f"http://127.0.0.1:{sock.getsockname()[1]}/auth/v1"
+    _store_login(tmp_path, "access", "refresh")
+
+    service = AuthService(GoTrueClient(base_url=closed_url, anon_key="anon"), ConfigStore(tmp_path))
+    service.init()
+
+    assert not service.is_logged_in()
+    assert not service.has_expired_session()
+    assert service.get_login_server_error() is not None
