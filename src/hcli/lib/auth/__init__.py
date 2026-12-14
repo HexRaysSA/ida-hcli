@@ -218,6 +218,9 @@ class AuthService:
         for name in loaded.credentials.keys() | self._auth_config.credentials.keys():
             ours = self._auth_config.credentials.get(name)
             if _get_login(ours) == _get_login(loaded.credentials.get(name)):
+                stored_source = merged.credentials.get(name)
+                if ours and stored_source and _get_login(stored_source) == _get_login(ours):
+                    stored_source.last_used = max(stored_source.last_used, ours.last_used)
                 continue
             if ours is None:
                 merged.credentials.pop(name, None)
