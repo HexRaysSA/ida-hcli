@@ -15,7 +15,7 @@ from hcli.commands.download import download
 from hcli.commands.license.common import uses_legacy_license_format
 from hcli.commands.license.get import get_license
 from hcli.lib.auth import get_auth_service
-from hcli.lib.commands import async_command, enforce_login
+from hcli.lib.commands import async_command, ensure_login
 from hcli.lib.config import config_store
 from hcli.lib.console import console, stderr_console
 from hcli.lib.ida import (
@@ -93,7 +93,7 @@ async def install(
             auth_service = get_auth_service()
             auth_service.init()
 
-            enforce_login()
+            await ensure_login()
 
         with tempfile.TemporaryDirectory(prefix="hcli-ida-install-") as tmp_dir:
             # download installer using the download command
