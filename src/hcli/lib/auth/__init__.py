@@ -97,7 +97,9 @@ class GoTrueClient:
         the returned session holds its replacement.
 
         Raises:
-            httpx.HTTPStatusError: if the server rejects the refresh token.
+            httpx.HTTPError: if the request fails or the server rejects the refresh token.
+            ValueError: if the response is not JSON.
+            KeyError: if the response has no token pair.
         """
         resp = httpx.post(
             f"{self.base_url}/token",
@@ -238,7 +240,7 @@ class AuthService:
         source = self._current_source
         if not source or not source.refresh_token:
             return
-        # the server spends the refresh token, so its replacement must reach the disk
+        # the server spends the refresh token, so hcli must be able to store its replacement
         if not self._store.is_writable():
             logger.debug("cannot renew the login of %s: the config is read-only", source.email)
             return
@@ -251,9 +253,9 @@ class AuthService:
         source.token = session.access_token
         source.refresh_token = session.refresh_token
         self._save_auth_config()
-        self.session = session
         if session.user is None:
             session.user = GoTrueUser(email=source.email)
+        self.session = session
         self.user = session.user
         logger.debug("renewed the login of %s", source.email)
 

@@ -37,10 +37,10 @@ async def safe_ask_async(questionary_obj, exit_message: str = "Operation cancell
 async def login_with_prompts(
     auth_service: AuthService, name: str | None = None, force: bool = False
 ) -> Credentials | None:
-    """Ask for a login method, log in with it, and return the new credentials, or None if the login failed.
+    """Ask for a login method, log in, and return the new credentials, or None if the login failed.
 
     Raises:
-        click.Abort: if the one-time code cannot be sent or checked.
+        click.Abort: if hcli cannot send the OTP email.
     """
     selected = await safe_ask_async(
         questionary.select(

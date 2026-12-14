@@ -22,7 +22,7 @@ hcli login
 
 This will open your browser to complete the authentication flow, or you can use a one time password email flow. 
 
-The login gives HCLI a short-lived access token and a refresh token. When the access token expires, HCLI uses the refresh token to get a new one, so you do not have to log in again. If the account service ends the session, a command that needs a login asks you to log in, and then continues. HCLI does not ask when it runs without a terminal or with `--json`. In that case, the command stops with an error, and you must run `hcli login` again.
+When you log in, HCLI stores a short-lived access token and a refresh token. When the access token expires, HCLI uses the refresh token to get a new one, so you do not have to log in again. If HCLI cannot get a new access token, a command that needs a login asks you to log in and then continues. HCLI does not ask when it runs without a terminal or with `--json`. Then the command stops with an error, and you must run `hcli login`.
 
 ```bash
 hcli logout

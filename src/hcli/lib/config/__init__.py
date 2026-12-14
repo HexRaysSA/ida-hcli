@@ -26,7 +26,11 @@ def _make_private(path: Path) -> None:
 
 
 class ConfigStore:
-    """Cross-platform configuration storage for hcli."""
+    """Cross-platform configuration storage for hcli.
+
+    The setters read config.json again before they write it, so a long-running hcli does not
+    write old values over the keys that another hcli process changed, such as a renewed login.
+    """
 
     def __init__(self, config_dir: Path | None = None):
         self._config_dir = config_dir or Path(user_config_dir("hcli", "hex-rays"))
