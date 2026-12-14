@@ -18,6 +18,7 @@ from hcli.lib.config import ConfigStore
 from hcli.lib.constants.auth import CONFIG_CREDENTIALS, Credentials, CredentialsConfig, CredentialType
 
 EMAIL = "user@example.com"
+LONG_AGO = "2020-01-01T00:00:00+00:00Z"
 
 pytestmark = pytest.mark.skipif(bool(ENV.HCLI_API_KEY), reason="HCLI_API_KEY overrides stored credentials")
 
@@ -130,12 +131,22 @@ def gotrue() -> Generator[FakeGoTrue, None, None]:
         httpd.server_close()
 
 
-def _store_login(config_dir: Path, token: str, refresh_token: str, email: str = EMAIL, default: bool = True) -> None:
+def _store_login(
+    config_dir: Path,
+    token: str,
+    refresh_token: str,
+    email: str = EMAIL,
+    default: bool = True,
+    last_used: str | None = None,
+) -> None:
     store = ConfigStore(config_dir)
     config = CredentialsConfig(**(store.get_object(CONFIG_CREDENTIALS) or {}))
-    config.add_credentials(
-        Credentials.create_credentials(email, CredentialType.INTERACTIVE, token, email, refresh_token=refresh_token)
+    source = Credentials.create_credentials(
+        email, CredentialType.INTERACTIVE, token, email, refresh_token=refresh_token
     )
+    if last_used:
+        source.last_used = last_used
+    config.add_credentials(source)
     if default:
         config.set_default(email)
     store.set_object(CONFIG_CREDENTIALS, config.model_dump())
@@ -353,15 +364,23 @@ def test_save_keeps_logins_when_stored_credentials_do_not_parse(gotrue, tmp_path
 
 def test_command_saves_last_used_time(gotrue, tmp_path):
     login = gotrue.issue()
-    _store_login(tmp_path, login["access_token"], login["refresh_token"])
-    store = ConfigStore(tmp_path)
-    config = CredentialsConfig(**(store.get_object(CONFIG_CREDENTIALS) or {}))
-    config.credentials[EMAIL].last_used = "2020-01-01T00:00:00+00:00Z"
-    store.set_object(CONFIG_CREDENTIALS, config.model_dump())
+    _store_login(tmp_path, login["access_token"], login["refresh_token"], last_used=LONG_AGO)
 
     _service(gotrue, tmp_path).get_user()
 
-    assert _stored_login(tmp_path).last_used > "2020-01-01T00:00:00+00:00Z"
+    assert _stored_login(tmp_path).last_used > LONG_AGO
+
+
+def test_process_with_old_tokens_saves_last_used_time(gotrue, tmp_path):
+    login = gotrue.issue()
+    _store_login(tmp_path, login["access_token"], login["refresh_token"], last_used=LONG_AGO)
+    long_running = _service(gotrue, tmp_path)
+    gotrue.access_tokens.pop(login["access_token"])
+    _service(gotrue, tmp_path)
+
+    long_running.get_user()
+
+    assert _stored_login(tmp_path).last_used > LONG_AGO
 
 
 @pytest.mark.parametrize("path", ["/auth/v1/user", "/auth/v1/token"])
