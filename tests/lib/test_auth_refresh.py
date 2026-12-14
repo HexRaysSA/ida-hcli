@@ -4,7 +4,7 @@ import json
 import os
 import socket
 import threading
-from collections.abc import Generator
+from collections.abc import Callable, Generator
 from dataclasses import dataclass, field
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
@@ -33,6 +33,9 @@ class FakeGoTrue:
     logout_scopes: list[str] = field(default_factory=list)
     # paths that fail with a status code, like a server outage
     failures: dict[str, int] = field(default_factory=dict)
+    refresh_requests: list[str] = field(default_factory=list)
+    # runs once before the server handles the next refresh request, like another process that renews first
+    before_refresh: Callable[[], None] | None = None
     issued: int = 0
 
     def issue(self, email: str = EMAIL, session: int | None = None) -> dict:
@@ -85,6 +88,10 @@ def _handler(fake: FakeGoTrue) -> type[BaseHTTPRequestHandler]:
             length = int(self.headers.get("Content-Length") or 0)
             body = json.loads(self.rfile.read(length)) if length else {}
             if url.path == "/auth/v1/token" and parse_qs(url.query) == {"grant_type": ["refresh_token"]}:
+                before_refresh, fake.before_refresh = fake.before_refresh, None
+                if before_refresh:
+                    before_refresh()
+                fake.refresh_requests.append(str(body.get("refresh_token")))
                 session = fake.refresh_tokens.pop(str(body.get("refresh_token")), None)
                 if session is None:
                     self._reply(400, {"error": "invalid_grant"})
@@ -384,3 +391,33 @@ def test_unreachable_login_server_is_not_an_expired_session(tmp_path):
     assert not service.is_logged_in()
     assert not service.has_expired_session()
     assert service.get_login_server_error() is not None
+
+
+def test_renewal_uses_login_that_another_process_renewed(gotrue, tmp_path):
+    login = gotrue.issue()
+    gotrue.access_tokens.pop(login["access_token"])
+    _store_login(tmp_path, login["access_token"], login["refresh_token"])
+    # each process loads config.json when it starts
+    late_store = ConfigStore(tmp_path)
+    _service(gotrue, tmp_path)
+
+    late = AuthService(GoTrueClient(base_url=gotrue.url, anon_key="anon"), late_store)
+    late.init()
+
+    assert late.is_logged_in()
+    assert late.get_access_token() == "access-2"
+    assert gotrue.refresh_requests == [login["refresh_token"]]
+
+
+def test_renewal_retries_when_another_process_renews_at_the_same_time(gotrue, tmp_path):
+    login = gotrue.issue()
+    gotrue.access_tokens.pop(login["access_token"])
+    _store_login(tmp_path, login["access_token"], login["refresh_token"])
+    gotrue.before_refresh = lambda: _service(gotrue, tmp_path)
+
+    service = _service(gotrue, tmp_path)
+
+    assert service.is_logged_in()
+    assert service.get_access_token() == "access-2"
+    stored = _stored_login(tmp_path)
+    assert (stored.token, stored.refresh_token) == ("access-2", "refresh-2")
