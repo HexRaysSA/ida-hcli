@@ -161,8 +161,8 @@ class AuthService:
 
         # Multi-source auth state
         self._auth_config: CredentialsConfig | None = None
-        # the token pair of each credentials as loaded, to find the ones that this process changed
-        self._loaded_tokens: dict[str, tuple[str | None, str | None]] = {}
+        # the credentials as loaded, to find the ones that this process changed
+        self._loaded_config = CredentialsConfig()
         self._current_source: Credentials | None = None
         self._forced_credentials: str | None = None  # For --auth-source override
 
@@ -193,7 +193,7 @@ class AuthService:
     def _load_auth_config(self) -> None:
         """Load credentials configuration."""
         self._auth_config = _parse_credentials_config(self._store.get_object(CONFIG_CREDENTIALS))
-        self._loaded_tokens = _get_token_pairs(self._auth_config)
+        self._loaded_config = self._auth_config.model_copy(deep=True)
 
     def _save_auth_config(self) -> None:
         """Save credentials configuration.
@@ -202,23 +202,36 @@ class AuthService:
             OSError: if hcli cannot write config.json.
         """
         if self._auth_config:
-            self._store.update_object(CONFIG_CREDENTIALS, self._merge_renewed_tokens)
-            self._loaded_tokens = _get_token_pairs(self._auth_config)
+            self._store.update_object(CONFIG_CREDENTIALS, self._merge_stored_credentials)
 
-    def _merge_renewed_tokens(self, stored: dict | None) -> dict:
-        """Take the tokens that another hcli process stored, for each login that this process did not change.
+    def _merge_stored_credentials(self, stored: dict | None) -> dict:
+        """Merge the changes of this process into the credentials that config.json holds now.
 
-        GoTrue rotates refresh tokens, so writing back the token pair that this process
-        loaded would replace a renewed login with a spent refresh token.
+        Another hcli process can renew, add or remove credentials while this one runs. GoTrue
+        rotates refresh tokens, so writing back what this process loaded would replace a renewed
+        login with a spent refresh token, or bring back a login that the user removed.
         """
         assert self._auth_config is not None
-        on_disk = _parse_credentials_config(stored)
-        for name, source in self._auth_config.credentials.items():
-            other = on_disk.credentials.get(name)
-            if other and other.email == source.email and self._loaded_tokens.get(name) == _get_token_pair(source):
-                source.token = other.token
-                source.refresh_token = other.refresh_token
-        return self._auth_config.model_dump()
+        merged = _parse_credentials_config(stored)
+        loaded = self._loaded_config
+        for name in loaded.credentials.keys() | self._auth_config.credentials.keys():
+            ours = self._auth_config.credentials.get(name)
+            if _get_login(ours) == _get_login(loaded.credentials.get(name)):
+                continue
+            if ours is None:
+                merged.credentials.pop(name, None)
+            else:
+                merged.credentials[name] = ours
+        if self._auth_config.default != loaded.default:
+            merged.default = self._auth_config.default
+        if merged.default not in merged.credentials:
+            merged.default = next(iter(merged.credentials), None)
+
+        self._auth_config = merged
+        self._loaded_config = merged.model_copy(deep=True)
+        if self._current_source and self._current_source.name in merged.credentials:
+            self._current_source = merged.credentials[self._current_source.name]
+        return merged.model_dump()
 
     def _load_current_credentials(self) -> None:
         """Load the current active credentials."""
@@ -279,7 +292,7 @@ class AuthService:
             self._save_auth_config()
         except OSError as e:
             logger.warning(
-                "could not save the renewed login of %s, so the next command asks for a login: %s", source.email, e
+                "could not save the renewed login of %s, so the next command needs a new login: %s", source.email, e
             )
         if session.user is None:
             session.user = GoTrueUser(email=source.email)
@@ -328,8 +341,8 @@ class AuthService:
     def remove_credentials(self, name: str) -> bool:
         """Remove an credentials, and end the server session of an interactive login."""
         source = self._auth_config.credentials.get(name) if self._auth_config else None
-        if source and source.type == CredentialType.INTERACTIVE:
-            self._end_server_session(source)
+        if source and source.type == CredentialType.INTERACTIVE and not self._end_server_session(source):
+            logger.warning("could not end the server session of %s", source.email)
         if self._auth_config and self._auth_config.remove_credentials(name):
             self._save_auth_config()
             # Reload current source if we removed the active one
@@ -338,18 +351,27 @@ class AuthService:
             return True
         return False
 
-    def _end_server_session(self, source: Credentials) -> None:
-        """End the server session of an interactive login, so that copies of its refresh token stop working."""
+    def _end_server_session(self, source: Credentials) -> bool:
+        """End the server session of an interactive login, so that copies of its refresh token stop working.
+
+        Return False if the session may still be active.
+        """
         try:
-            try:
-                self.supabase_auth.sign_out(source.token or "")
-            except httpx.HTTPStatusError as e:
-                if e.response.status_code not in (401, 403) or not source.refresh_token:
-                    raise
-                # GoTrue ends a session only for a valid access token, so renew the expired one first
-                self.supabase_auth.sign_out(self.supabase_auth.refresh_session(source.refresh_token).access_token)
+            if source.token:
+                try:
+                    self.supabase_auth.sign_out(source.token)
+                    return True
+                except httpx.HTTPStatusError as e:
+                    if e.response.status_code not in (401, 403):
+                        raise
+            if not source.refresh_token:
+                return not source.token
+            # GoTrue ends a session only for a valid access token, so renew the expired one first
+            self.supabase_auth.sign_out(self.supabase_auth.refresh_session(source.refresh_token).access_token)
+            return True
         except (httpx.HTTPError, KeyError, ValueError) as e:
-            logger.warning("could not end the server session of %s: %s", source.email, e)
+            logger.debug("could not end the server session of %s: %s", source.email, e)
+            return False
 
     def generate_unique_name(self, base_name: str) -> str:
         """Generate a unique name for an credentials."""
@@ -493,6 +515,10 @@ class AuthService:
             existing_source = self._auth_config.find_credentials_by_email_and_type(email, CredentialType.INTERACTIVE)
 
         if existing_source:
+            # the new login has its own session, so end the old one that copies of config.json may hold
+            if existing_source.token != token and not self._end_server_session(existing_source):
+                logger.debug("the previous session of %s may still be active", email)
+
             # Update existing credentials with new token
             existing_source.token = token
             existing_source.refresh_token = refresh_token
@@ -762,12 +788,11 @@ def _parse_credentials_config(data: dict | None) -> CredentialsConfig:
         return CredentialsConfig()
 
 
-def _get_token_pair(source: Credentials) -> tuple[str | None, str | None]:
-    return (source.token, source.refresh_token)
-
-
-def _get_token_pairs(config: CredentialsConfig) -> dict[str, tuple[str | None, str | None]]:
-    return {name: _get_token_pair(source) for name, source in config.credentials.items()}
+def _get_login(source: Credentials | None) -> tuple[str, str, str | None, str | None] | None:
+    """The fields that identify a login, without the timestamps that every command updates."""
+    if source is None:
+        return None
+    return (source.type, source.email, source.token, source.refresh_token)
 
 
 # Global auth service instance accessor

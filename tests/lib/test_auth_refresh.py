@@ -227,3 +227,58 @@ def test_process_with_old_tokens_keeps_renewed_login(gotrue, tmp_path):
 
     stored = _stored_login(tmp_path)
     assert (stored.token, stored.refresh_token) == ("access-2", "refresh-2")
+
+
+def test_process_with_old_login_keeps_api_key_that_replaced_it(gotrue, tmp_path):
+    login = gotrue.issue()
+    _store_login(tmp_path, login["access_token"], login["refresh_token"])
+    long_running = _service(gotrue, tmp_path)
+    other = _service(gotrue, tmp_path)
+    other.remove_credentials(EMAIL)
+    other.add_credentials(Credentials.create_credentials(EMAIL, CredentialType.KEY, "api-key", EMAIL))
+
+    long_running.get_user()
+
+    stored = _stored_login(tmp_path)
+    assert (stored.type, stored.token) == (CredentialType.KEY, "api-key")
+
+
+def test_process_with_old_login_does_not_restore_it_after_logout(gotrue, tmp_path):
+    login = gotrue.issue()
+    _store_login(tmp_path, login["access_token"], login["refresh_token"])
+    long_running = _service(gotrue, tmp_path)
+    _service(gotrue, tmp_path).remove_credentials(EMAIL)
+
+    long_running.get_user()
+
+    data = ConfigStore(tmp_path).get_object(CONFIG_CREDENTIALS)
+    assert data is not None
+    assert CredentialsConfig(**data).credentials == {}
+
+
+def test_removing_login_without_tokens_keeps_current_session(gotrue, tmp_path):
+    current = gotrue.issue()
+    gotrue.access_tokens.pop(current["access_token"])
+    _store_login(tmp_path, current["access_token"], current["refresh_token"])
+    config = CredentialsConfig(**(ConfigStore(tmp_path).get_object(CONFIG_CREDENTIALS) or {}))
+    config.add_credentials(Credentials.create_credentials("old", CredentialType.INTERACTIVE, "", "old@example.com"))
+    ConfigStore(tmp_path).set_object(CONFIG_CREDENTIALS, config.model_dump())
+    service = _service(gotrue, tmp_path)
+
+    assert service.remove_credentials("old")
+
+    assert gotrue.logout_scopes == []
+    assert service.is_logged_in()
+
+
+def test_new_login_for_same_email_ends_previous_session(gotrue, tmp_path):
+    login = gotrue.issue()
+    _store_login(tmp_path, login["access_token"], login["refresh_token"])
+    service = _service(gotrue, tmp_path)
+    previous_session = gotrue.access_tokens[login["access_token"]]
+
+    service.verify_otp(EMAIL, "123456")
+
+    assert previous_session not in gotrue.refresh_tokens.values()
+    stored = _stored_login(tmp_path)
+    assert gotrue.refresh_tokens.get(str(stored.refresh_token)) is not None
