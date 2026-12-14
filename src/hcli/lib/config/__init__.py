@@ -2,6 +2,7 @@ import json
 import os
 import stat
 import tempfile
+from collections.abc import Callable
 from pathlib import Path
 from typing import Any, TypeVar
 
@@ -29,29 +30,34 @@ class ConfigStore:
     """Cross-platform configuration storage for hcli.
 
     The setters read config.json again before they write it, so a long-running hcli does not
-    write old values over the keys that another hcli process changed, such as a renewed login.
+    write old values over the keys that another hcli process changed. If hcli cannot read
+    config.json at that time, the setters write the values that hcli loaded before.
     """
 
     def __init__(self, config_dir: Path | None = None):
         self._config_dir = config_dir or Path(user_config_dir("hcli", "hex-rays"))
         self._config_file = self._config_dir / "config.json"
-        self._data: dict[str, Any] = {}
-        self._load_config()
+        self._data: dict[str, Any] = self._read_config() or {}
         self._migrate_config()
 
-    def _load_config(self) -> None:
-        """Load configuration from disk."""
-        if self._config_file.exists():
-            # fix a config that an older version wrote with umask-default permissions
-            _make_private(self._config_dir)
-            _make_private(self._config_file)
-            try:
-                with open(self._config_file, "r", encoding="utf-8") as f:
-                    self._data = json.load(f)
-            except (json.JSONDecodeError, OSError):
-                self._data = {}
-        else:
-            self._data = {}
+    def _reload_config(self) -> None:
+        """Load configuration from disk again before a write, unless config.json cannot be read."""
+        data = self._read_config()
+        if data is not None:
+            self._data = data
+
+    def _read_config(self) -> dict[str, Any] | None:
+        """Read config.json, or return None if it is missing or cannot be read."""
+        if not self._config_file.exists():
+            return None
+        # fix a config that an older version wrote with umask-default permissions
+        _make_private(self._config_dir)
+        _make_private(self._config_file)
+        try:
+            with open(self._config_file, "r", encoding="utf-8") as f:
+                return json.load(f)
+        except (json.JSONDecodeError, OSError):
+            return None
 
     def _save_config(self):
         """Save configuration to disk, readable only by the current user.
@@ -113,21 +119,27 @@ class ConfigStore:
 
     def set_string(self, key: str, value: str = ""):
         """Set string value in configuration."""
-        self._load_config()
+        self._reload_config()
         self._data[key] = value
         self._save_config()
 
     def remove_string(self, key: str):
         """Remove key from configuration."""
-        self._load_config()
+        self._reload_config()
         if key in self._data:
             del self._data[key]
             self._save_config()
 
     def set_object(self, key: str, value: Any):
         """Set object value in configuration."""
-        self._load_config()
+        self._reload_config()
         self._data[key] = value
+        self._save_config()
+
+    def update_object(self, key: str, update: Callable[[Any], Any]):
+        """Set an object value computed by `update` from the value that config.json holds now."""
+        self._reload_config()
+        self._data[key] = update(self._data.get(key))
         self._save_config()
 
     def get_object(self, key: str, default: T | None = None) -> T | None:

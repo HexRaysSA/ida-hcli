@@ -10,3 +10,15 @@ def test_write_keeps_keys_that_another_process_wrote_later(tmp_path):
     reloaded = ConfigStore(tmp_path)
     assert reloaded.get_string("hcli.credentials") == "renewed"
     assert reloaded.get_string("ida.default") == "ida-9.2"
+
+
+def test_write_keeps_loaded_keys_when_config_is_unreadable(tmp_path):
+    store = ConfigStore(tmp_path)
+    store.set_string("hcli.credentials", "secret")
+    (tmp_path / "config.json").write_text("{not json")
+
+    store.set_string("ida.default", "ida-9.2")
+
+    reloaded = ConfigStore(tmp_path)
+    assert reloaded.get_string("hcli.credentials") == "secret"
+    assert reloaded.get_string("ida.default") == "ida-9.2"
