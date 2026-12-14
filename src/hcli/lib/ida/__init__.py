@@ -1318,9 +1318,9 @@ def _run_ida_batch_script(idat_path: Path, src: str, env: dict[str, str] | None 
         log_lines = log_text.splitlines()
         # IDAPython reports why it did not start in the first lines of the log.
         idapython_lines = [line for line in log_lines[:-20] if "IDAPython" in line]
-        log_tail = "\n".join(idapython_lines + log_lines[-20:])
-        if log_tail:
-            raise RuntimeError(f"failed to invoke idat: could not find expected lines in log output:\n{log_tail}")
+        log_excerpt = "\n".join(idapython_lines + log_lines[-20:])
+        if log_excerpt:
+            raise RuntimeError(f"failed to invoke idat: could not find expected lines in log output:\n{log_excerpt}")
 
         raise RuntimeError("failed to invoke idat: could not find expected lines in log output")
 
