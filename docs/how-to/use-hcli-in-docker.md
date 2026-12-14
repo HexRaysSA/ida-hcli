@@ -110,6 +110,8 @@ docker run --rm \
 
 A mounted OAuth session can expire, and a read-only mount cannot be refreshed, so
 `HCLI_API_KEY` (Option A) remains the supported way to authenticate in containers.
+`config.json` holds a refresh token that works until you run `hcli logout`, so never
+copy it into an image.
 
 ## Best Practices
 

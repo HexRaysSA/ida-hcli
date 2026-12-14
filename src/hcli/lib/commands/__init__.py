@@ -38,15 +38,25 @@ async def ensure_login() -> None:
 
     current_source = auth_service.get_current_credentials()
     email = current_source.email if current_source else "unknown"
+    expired_message = f"[red]Your session {email} has expired, use '{get_hcli_display_command()} login'.[/red]"
     if not _can_prompt():
-        console.print(f"[red]Your session {email} has expired, use '{get_hcli_display_command()} login'.[/red]")
+        console.print(expired_message)
         sys.exit(1)
 
     console.print(f"[yellow]Your session {email} has expired.[/yellow]")
-    if await safe_ask_async(questionary.confirm("Log in now?", default=True)):
-        await login_with_prompts(auth_service)
-        if auth_service.is_logged_in():
-            return
+    if not await safe_ask_async(questionary.confirm("Log in now?", default=True)):
+        console.print(expired_message)
+        sys.exit(1)
+
+    # a login makes its credentials the default, but this command must keep the credentials it started with
+    default_name = auth_service.get_default_credentials_name()
+    source = await login_with_prompts(auth_service)
+    if default_name:
+        auth_service.set_default_credentials(default_name)
+    if auth_service.is_logged_in():
+        return
+    if source and source.email != email:
+        console.print(f"[red]You logged in as {source.email}, but this command uses the credentials of {email}.[/red]")
     sys.exit(1)
 
 

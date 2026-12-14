@@ -24,9 +24,13 @@ This will open your browser to complete the authentication flow, or you can use 
 
 When you log in, HCLI stores a short-lived access token and a refresh token. When the access token expires, HCLI uses the refresh token to get a new one, so you do not have to log in again. If HCLI cannot get a new access token, a command that needs a login asks you to log in and then continues. HCLI does not ask when it runs without a terminal or with `--json`. Then the command stops with an error, and you must run `hcli login`.
 
+The refresh token works until you log out, so keep `config.json` private and do not copy it into images or shared folders.
+
 ```bash
 hcli logout
 ```
+
+`hcli logout` ends the session on the Hex-Rays server and removes the stored tokens. After that, copies of the old `config.json` cannot get new access tokens.
 
 ## API Key Authentication
 
