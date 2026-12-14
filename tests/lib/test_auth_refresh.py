@@ -329,3 +329,16 @@ def test_save_keeps_logins_when_stored_credentials_do_not_parse(gotrue, tmp_path
     assert data is not None
     stored = CredentialsConfig(**data)
     assert (sorted(stored.credentials), stored.default) == (sorted([EMAIL, "other@example.com"]), "other@example.com")
+
+
+def test_command_saves_last_used_time(gotrue, tmp_path):
+    login = gotrue.issue()
+    _store_login(tmp_path, login["access_token"], login["refresh_token"])
+    store = ConfigStore(tmp_path)
+    config = CredentialsConfig(**(store.get_object(CONFIG_CREDENTIALS) or {}))
+    config.credentials[EMAIL].last_used = "2020-01-01T00:00:00+00:00Z"
+    store.set_object(CONFIG_CREDENTIALS, config.model_dump())
+
+    _service(gotrue, tmp_path).get_user()
+
+    assert _stored_login(tmp_path).last_used > "2020-01-01T00:00:00+00:00Z"
