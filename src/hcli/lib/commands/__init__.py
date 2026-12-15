@@ -49,17 +49,23 @@ async def ensure_login() -> None:
         sys.exit(1)
 
     console.print(f"[yellow]Your session {email} has expired.[/yellow]")
-    if not await safe_ask_async(questionary.confirm("Log in now?", default=True)):
-        console.print(expired_message)
-        sys.exit(1)
-
-    # a login makes its credentials the default, but this command must keep the credentials it started with
-    default_name = auth_service.get_default_credentials_name()
     try:
-        source = await login_with_prompts(auth_service)
-    finally:
-        if default_name:
-            auth_service.set_default_credentials(default_name)
+        if not await safe_ask_async(questionary.confirm("Log in now?", default=True)):
+            console.print(expired_message)
+            sys.exit(1)
+
+        # a login makes its credentials the default, but this command must keep the credentials it started with
+        default_name = auth_service.get_default_credentials_name()
+        try:
+            source = await login_with_prompts(auth_service)
+        finally:
+            if default_name and auth_service.get_default_credentials_name() != default_name:
+                auth_service.set_default_credentials(default_name)
+    except SystemExit as e:
+        # the prompts exit with status 0 on Ctrl-C, but the command did not run
+        if e.code == 0:
+            sys.exit(1)
+        raise
     if auth_service.is_logged_in():
         return
     if source and source.email != email:
