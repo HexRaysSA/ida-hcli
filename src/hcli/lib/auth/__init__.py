@@ -110,12 +110,12 @@ class GoTrueClient:
         resp.raise_for_status()
         data = resp.json()
         email = (data.get("user") or {}).get("email")
-        self._session = GoTrueSession(
+        # the client keeps no session, so that later login requests send only the anon key
+        return GoTrueSession(
             access_token=data["access_token"],
             refresh_token=data["refresh_token"],
             user=GoTrueUser(email=email) if email else None,
         )
-        return self._session
 
     def sign_in_with_otp(self, params: dict) -> None:
         resp = httpx.post(f"{self.base_url}/otp", json=params, headers=self._headers())

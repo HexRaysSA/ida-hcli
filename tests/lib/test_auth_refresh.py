@@ -1,5 +1,6 @@
 """hcli renews an expired interactive login with the stored refresh token."""
 
+import asyncio
 import json
 import os
 import socket
@@ -35,6 +36,7 @@ class FakeGoTrue:
     # paths that fail with a status code, like a server outage
     failures: dict[str, int] = field(default_factory=dict)
     refresh_requests: list[str] = field(default_factory=list)
+    otp_authorizations: list[str] = field(default_factory=list)
     # runs once before the server handles the next refresh request, like another process that renews first
     before_refresh: Callable[[], None] | None = None
     issued: int = 0
@@ -98,6 +100,9 @@ def _handler(fake: FakeGoTrue) -> type[BaseHTTPRequestHandler]:
                     self._reply(400, {"error": "invalid_grant"})
                 else:
                     self._reply(200, fake.issue(session=session))
+            elif url.path == "/auth/v1/otp":
+                fake.otp_authorizations.append(self.headers.get("Authorization", ""))
+                self._reply(200, {})
             elif url.path == "/auth/v1/verify" and body.get("token") == "123456":
                 self._reply(200, fake.issue(email=body["email"]))
             elif url.path == "/auth/v1/logout":
@@ -489,3 +494,15 @@ def test_next_save_writes_change_that_failed_to_save(gotrue, tmp_path):
     data = ConfigStore(tmp_path).get_object(CONFIG_CREDENTIALS)
     assert data is not None
     assert CredentialsConfig(**data).default == "other@example.com"
+
+
+def test_login_as_another_account_does_not_send_renewed_token(gotrue, tmp_path):
+    login = gotrue.issue()
+    gotrue.access_tokens.pop(login["access_token"])
+    _store_login(tmp_path, login["access_token"], login["refresh_token"])
+    service = _service(gotrue, tmp_path)
+    assert service.is_logged_in()
+
+    asyncio.run(service.login_otp("other@example.com"))
+
+    assert gotrue.otp_authorizations == ["Bearer anon"]
