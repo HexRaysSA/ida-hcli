@@ -85,7 +85,7 @@ In Docker containers, the system Python is not writable (PEP 668 externally-mana
 ```bash
 $ hcli ida python doctor
 IDA installation
-  directory: /Applications/IDA Professional 9.4.app (via hcli default instance 'ida-pro-9.4')
+  directory: /Applications/IDA Professional 9.4.app (via /Users/user/.idapro/ida-config.json)
   version: 9.4
   user directory ($IDAUSR): /Users/user/.idapro
 

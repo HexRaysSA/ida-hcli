@@ -93,6 +93,15 @@
 - Move the hcli extension commands from `hcli extension create` and `hcli extension list` to `hcli hcli-extensions create` and `hcli hcli-extensions list`
 - Log the Python-relevant environment variables (`VIRTUAL_ENV`, `PYTHONHOME`, `PATH`, ...) passed to `idat` at debug level
 - A global Python without a virtual environment is a warning, not an error, in `hcli ida python doctor`, `hcli plugin install`, and `hcli plugin upgrade`, as long as the current user can write to its site-packages directory. `hcli plugin install` installs plugin dependencies there and prints the warning
+- Run `hcli ida set-default PATH` to select the IDA installation that hcli and idalib use
+- Run `hcli ida install --set-default` to select the new installation for every IDA edition
+
+### Deprecated
+- Use `hcli ida set-default PATH` in place of `hcli ida switch`
+- Stop using `hcli ida list`, `hcli ida add`, and `hcli ida remove`
+
+### Removed
+- Remove `ida.instances` and `ida.default` from the hcli config
 
 ## [0.15.13] - 2026-01-27
 

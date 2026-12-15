@@ -8,11 +8,11 @@ HCLI reads the IDA-related environment variables (`HCLI_IDAUSR`, `HCLI_CURRENT_I
 
 ## Installation directory
 
-HCLI checks `$HCLI_CURRENT_IDA_INSTALL_DIR` first, which exists as an explicit override for automation. Inside IDA, the directory of the running IDA (`ida_diskio.idadir()`) comes next, then `$IDADIR`, which is set when HCLI runs inside an IDA execution context. After that, HCLI uses its own default instance, registered with `hcli ida set-default /path/to/ida` or `hcli ida install ... --set-default`. Finally it falls back to the `ida-install-dir` entry in `$IDAUSR/ida-config.json`.
+HCLI checks `$HCLI_CURRENT_IDA_INSTALL_DIR` first, which exists as an explicit override for automation. Inside IDA, the directory of the running IDA (`ida_diskio.idadir()`) comes next, then `$IDADIR`, which is set when HCLI runs inside an IDA execution context. Finally HCLI reads the `ida-install-dir` entry in `$IDAUSR/ida-config.json`. When none of these sources gives a directory, HCLI stops with an error. It does not select one of the installations it can discover.
+
+`ida-config.json` is the only place that stores the selected installation. idalib reads the same entry, so `import idapro` loads the installation that HCLI manages. `hcli ida set-default /path/to/ida` and `hcli ida install ... --set-default` write this entry and keep all other keys in the file. `hcli ida set-default` without a path shows the current installation and the installations that HCLI discovers.
 
 On macOS a configured path may be either the `.app` bundle or its inner `Contents/MacOS` directory; both are normalized to the bundle root.
-
-The last two sources answer different questions. The HCLI default instance is HCLI's own selection, stored in HCLI's config. `ida-config.json` is written by IDA itself and consulted by IDA and idalib. They usually agree, but they can diverge, for example after `hcli ida set-default` points at a different installation than the one last launched. When they diverge, HCLI prefers its own default, so HCLI may manage plugins for a different installation than the one idalib would load. Whether these two selections should be unified is an open question; for now, `explain-environment` tells you which source won.
 
 ## Version
 

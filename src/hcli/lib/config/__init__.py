@@ -94,12 +94,15 @@ class ConfigStore:
             self._save_config()
 
     def _migrate_legacy_keys(self, namespace: str):
-        """Migrate unscoped config keys to namespaced auth keys."""
+        """Migrate unscoped config keys to namespaced auth keys, and delete retired keys."""
         for old_key, suffix in [("credentials", "credentials"), ("login.email", "login.email")]:
             new_key = f"{namespace}.{suffix}"
             if old_key in self._data and new_key not in self._data:
                 self._data[new_key] = self._data[old_key]
                 del self._data[old_key]
+
+        for retired_key in ("ida.instances", "ida.default"):
+            self._data.pop(retired_key, None)
 
     def is_writable(self) -> bool:
         """Whether a write can replace config.json, e.g. False on a read-only mount."""

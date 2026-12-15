@@ -10,14 +10,12 @@ import shutil
 import struct
 import subprocess
 import tempfile
-from collections.abc import Callable, Iterable
 from dataclasses import dataclass
 from functools import total_ordering
 from pathlib import Path
 from typing import Any, Literal, NamedTuple
 
 import rich.console
-from packaging.version import InvalidVersion, Version
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_serializer
 from rich.markup import escape
 
@@ -783,7 +781,7 @@ def _copy_dir(src_path: Path, dest_path: Path) -> None:
 # extra="allow" on every model in the ida-config.json tree: the file is IDA's
 # own, so keys hcli does not model must survive a read -> mutate -> write
 # round-trip. pydantic's default extra="ignore" would silently drop them on
-# every writer (plugin config set/delete, ida switch, the repo migration).
+# every writer (plugin config set/delete, the repo migration).
 
 
 class PathsConfig(BaseModel):
@@ -920,6 +918,30 @@ def set_ida_config(config: IDAConfigJson):
         ida_config_path.parent.mkdir(parents=True, exist_ok=True)
 
     _ = ida_config_path.write_text(config.model_dump_json(), encoding="utf-8")
+
+
+def set_ida_install_dir(install_dir: Path) -> str | None:
+    """Write `install_dir` to `Paths.ida-install-dir` in $IDAUSR/ida-config.json.
+
+    Edits the JSON document directly, without model validation, so that the
+    change succeeds even when other parts of the file do not validate, and all
+    other keys stay as they are.
+
+    Returns:
+        The previous value of `ida-install-dir`, or None when it was not set.
+    """
+    config_path = get_ida_config_path()
+    doc: dict[str, Any] = {}
+    if config_path.exists():
+        doc = json.loads(config_path.read_text(encoding="utf-8"))
+    else:
+        config_path.parent.mkdir(parents=True, exist_ok=True)
+
+    paths = doc.setdefault("Paths", {})
+    previous = paths.get("ida-install-dir") or None
+    paths["ida-install-dir"] = str(install_dir.absolute())
+    _ = config_path.write_text(json.dumps(doc), encoding="utf-8")
+    return previous
 
 
 @dataclass(frozen=True)
@@ -1068,31 +1090,12 @@ class ResolvedInstallDir:
     source: str
 
 
-def find_hcli_default_ida_instance() -> tuple[str, Path] | None:
-    """Return hcli's selected default IDA instance (name, path), if configured and valid."""
-    from hcli.lib.config import config_store
-
-    default_instance = config_store.get_string("ida.default", "")
-    instances: dict[str, str] = config_store.get_object("ida.instances", {}) or {}
-    if not default_instance or default_instance not in instances:
-        return None
-
-    install_dir = _normalize_install_dir(Path(instances[default_instance]))
-    if not install_dir.exists():
-        logger.warning("configured hcli default IDA installation does not exist: %s", install_dir)
-        return None
-    if not is_ida_dir(install_dir):
-        logger.warning("configured hcli default IDA installation is invalid: %s", install_dir)
-        return None
-    return default_instance, install_dir
-
-
 def resolve_current_ida_install_directory() -> ResolvedInstallDir:
     """Find the current IDA installation directory and what selected it.
 
     Precedence: $HCLI_CURRENT_IDA_INSTALL_DIR, then the running IDA process
-    (when hcli runs inside IDA), then $IDADIR, then hcli's default instance
-    (`hcli ida set-default`), then $IDAUSR/ida-config.json.
+    (when hcli runs inside IDA), then $IDADIR, then $IDAUSR/ida-config.json
+    (`hcli ida set-default`).
 
     Raises:
         MissingCurrentInstallationDirectory: when nothing configures a directory.
@@ -1108,15 +1111,9 @@ def resolve_current_ida_install_directory() -> ResolvedInstallDir:
     if ENV.IDADIR is not None:
         return ResolvedInstallDir(_normalize_install_dir(Path(ENV.IDADIR)), "$IDADIR")
 
-    hcli_default = find_hcli_default_ida_instance()
-    if hcli_default is not None:
-        name, install_dir = hcli_default
-        logger.debug("current IDA installation from hcli default: %s", install_dir)
-        return ResolvedInstallDir(install_dir, f"hcli default instance '{name}'")
-
     config = get_ida_config()
     if config.paths.installation_directory is None:
-        raise MissingCurrentInstallationDirectory("directory doesn't exist")
+        raise MissingCurrentInstallationDirectory("ida-config.json has no ida-install-dir")
 
     # A relative path would resolve against the working directory, so whatever
     # directory hcli runs in could supply the IDA binaries it executes.
@@ -1546,51 +1543,6 @@ def parse_version_from_windows_registry(ida_dir: Path) -> str | None:
     return None
 
 
-def parse_instance_version(name: str, ida_dir: Path) -> Version | None:
-    """Parse an IDA instance version for ordering.
-
-    Prefer Windows registry metadata when available, then the SDK version
-    embedded in python/ida_pro.py, then the main IDA executable. Fall back to
-    the installation path and configured instance name, so non-standard paths
-    still work when the user names the instance with a version.
-    """
-    version_sources: tuple[Callable[[], str | None], ...] = (
-        lambda: parse_version_from_windows_registry(ida_dir),
-        lambda: parse_version_from_ida_pro_py(ida_dir),
-        lambda: parse_version_from_ida_binary(get_ida_binary_path(ida_dir)),
-        lambda: parse_version_from_dir_name(ida_dir),
-        lambda: parse_version_from_dir_name(Path(name)),
-    )
-
-    for get_raw_version in version_sources:
-        raw_version = get_raw_version()
-        if raw_version is None:
-            continue
-        try:
-            return Version(raw_version)
-        except InvalidVersion:
-            logger.debug("ignoring invalid IDA version %r for instance %s at %s", raw_version, name, ida_dir)
-    return None
-
-
-def select_default_ida_instance(instances: Iterable[tuple[str, Path]]) -> str | None:
-    """Select the default IDA instance by highest parsed version.
-
-    Instances without a parsed version sort below instances with a version. Name
-    ordering is retained as a deterministic fallback and tie-breaker.
-    """
-    candidates = list(instances)
-    if not candidates:
-        return None
-
-    def sort_key(instance: tuple[str, Path]) -> tuple[bool, Version, str]:
-        name, ida_dir = instance
-        version = parse_instance_version(name, ida_dir)
-        return (version is not None, version or Version("0"), name)
-
-    return max(candidates, key=sort_key)[0]
-
-
 @dataclass(frozen=True)
 class ResolvedIdaVersion:
     """An IDA version (like '9.1') together with where it was read from."""
@@ -1651,45 +1603,3 @@ def find_current_ida_version() -> str:
         MissingCurrentInstallationDirectory: when no installation is configured.
     """
     return resolve_current_ida_version().version
-
-
-def generate_instance_name(path: Path) -> str:
-    """Generate a reasonable instance name from installation metadata or path."""
-    # Prefer the Windows registry display name because InstallLocation may be a
-    # custom directory such as C:\IDA91 while DisplayName is "IDA Professional 9.1".
-    registry_installation = _find_windows_registry_installation(path)
-    name = registry_installation.display_name if registry_installation else path.name
-
-    # Remove .app extension for macOS
-    name = name.removesuffix(".app")
-
-    # Convert to lowercase and replace spaces with dashes
-    name = name.lower().replace(" ", "-")
-
-    # Shorten common patterns
-    name = name.replace("ida-professional", "ida-pro")
-    name = name.replace("ida-home", "ida-home")
-    return name.replace("ida-free", "ida-free")
-
-
-def add_instance_to_config(name: str, path: Path) -> bool:
-    """Add an IDA instance to the configuration.
-
-    Returns:
-        True if the instance was added, False if it already exists.
-    """
-    from hcli.lib.config import config_store
-
-    # Get existing instances
-    instances: dict[str, str] = config_store.get_object("ida.instances", {}) or {}
-
-    if name in instances:
-        return False  # Already exists
-
-    # Store the resolved path as string for consistent normalization
-    instances[name] = str(path.resolve())
-
-    # Save back to config
-    config_store.set_object("ida.instances", instances)
-
-    return True

@@ -287,7 +287,7 @@ jobs:
     HCLI_DEBUG: true
   run: |
     hcli whoami
-    hcli ida list
+    hcli ida set-default
 ```
 
 ### Dry Run Installations

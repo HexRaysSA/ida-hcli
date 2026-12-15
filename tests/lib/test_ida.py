@@ -8,8 +8,12 @@ import types
 from pathlib import Path
 
 import pytest
+from click.testing import CliRunner
 from fixtures import set_env_var, unset_env_var
 
+import hcli.lib.config as config_module
+from hcli.commands.ida import ida
+from hcli.env import ENV
 from hcli.lib.ida import (
     IdaProduct,
     MissingCurrentInstallationDirectory,
@@ -20,19 +24,16 @@ from hcli.lib.ida import (
     find_current_ida_platform,
     find_current_ida_version,
     find_current_idat_executable,
-    generate_instance_name,
-    get_ida_path,
+    get_ida_binary_path,
     get_installer_args,
     install_ida,
     install_license,
-    parse_instance_version,
     parse_version_from_dir_name,
     parse_version_from_ida_pro_py,
     parse_version_from_windows_registry,
     resolve_current_ida_install_directory,
     resolve_current_ida_version,
     run_installer,
-    select_default_ida_instance,
 )
 from hcli.lib.ida.version import normalize_ida_binary_version, parse_version_from_ida_binary
 from hcli.lib.util.io import get_os
@@ -70,7 +71,6 @@ def test_resolve_current_ida_install_directory_rejects_cwd_relative_config(tmp_p
     unset_env_var(monkeypatch, "HCLI_CURRENT_IDA_INSTALL_DIR")
     unset_env_var(monkeypatch, "IDADIR")
     monkeypatch.setattr("hcli.lib.ida.is_running_in_ida", lambda: False)
-    monkeypatch.setattr("hcli.lib.ida.find_hcli_default_ida_instance", lambda: None)
     config_path = tmp_path / "ida-config.json"
     monkeypatch.setattr("hcli.lib.ida.get_ida_config_path", lambda: config_path)
     (tmp_path / "ida").mkdir()
@@ -82,6 +82,84 @@ def test_resolve_current_ida_install_directory_rejects_cwd_relative_config(tmp_p
 
     config_path.write_text(json.dumps({"Paths": {"ida-install-dir": str(tmp_path / "ida")}}), encoding="utf-8")
     assert resolve_current_ida_install_directory().path == tmp_path / "ida"
+
+
+def _make_fake_ida(ida_dir: Path) -> Path:
+    binary = get_ida_binary_path(ida_dir)
+    binary.parent.mkdir(parents=True)
+    binary.write_bytes(b"")
+    return ida_dir
+
+
+def test_set_default_keeps_unknown_keys_in_ida_config(tmp_path, monkeypatch):
+    set_env_var(monkeypatch, "HCLI_IDAUSR", str(tmp_path / "idausr"))
+    ida_dir = _make_fake_ida(tmp_path / "ida")
+    config_path = tmp_path / "idausr" / "ida-config.json"
+    config_path.parent.mkdir()
+    paths: dict[str, object] = {"ida-install-dir": "", "unknown-key": True}
+    doc = {
+        "Version": 1,
+        "Paths": paths,
+        "Settings": {"unknown-setting": "x"},
+        "Plugins": {"some-plugin": {"settings": {"k": "v"}}},
+        "Unknown": [1, 2, 3],
+    }
+    config_path.write_text(json.dumps(doc), encoding="utf-8")
+
+    result = CliRunner().invoke(ida, ["set-default", str(ida_dir)])
+
+    assert result.exit_code == 0, result.output
+    paths["ida-install-dir"] = str(ida_dir.resolve())
+    assert json.loads(config_path.read_text(encoding="utf-8")) == doc
+
+
+@pytest.mark.parametrize("command", ["set-default", "switch"])
+def test_set_default_rejects_instance_name(tmp_path, monkeypatch, command):
+    set_env_var(monkeypatch, "HCLI_IDAUSR", str(tmp_path / "idausr"))
+    monkeypatch.chdir(tmp_path)
+
+    result = CliRunner().invoke(ida, [command, "ida-pro-9.1"])
+
+    assert result.exit_code == 1
+    assert "ida set-default PATH" in result.output
+    assert not (tmp_path / "idausr").exists()
+
+
+@pytest.mark.parametrize("args", [["list"], ["add", "--auto"], ["add", "ida", "/opt/ida"], ["remove", "--all"]])
+def test_deprecated_instance_commands_do_nothing(tmp_path, monkeypatch, args):
+    set_env_var(monkeypatch, "HCLI_IDAUSR", str(tmp_path / "idausr"))
+
+    result = CliRunner(mix_stderr=False).invoke(ida, args)
+
+    assert result.exit_code == 0
+    assert result.stdout == ""
+    assert "ida set-default" in result.stderr
+    assert not (tmp_path / "idausr").exists()
+
+
+def test_config_migration_deletes_ida_instance_keys(tmp_path, monkeypatch):
+    config_dir = tmp_path / "hcli"
+    monkeypatch.setattr(config_module, "user_config_dir", lambda *args, **kwargs: str(config_dir))
+    config_dir.mkdir()
+    config_file = config_dir / "config.json"
+    config_file.write_text(
+        json.dumps(
+            {
+                f"{ENV.HCLI_BINARY_NAME}.version": "0.0.0",
+                "ida.instances": {"ida-pro-9.1": "/opt/ida-pro-9.1"},
+                "ida.default": "ida-pro-9.1",
+                "idb.sources": {"source-1": "/srv/idbs"},
+            }
+        ),
+        encoding="utf-8",
+    )
+
+    config_module.ConfigStore()
+
+    assert json.loads(config_file.read_text(encoding="utf-8")) == {
+        f"{ENV.HCLI_BINARY_NAME}.version": ENV.HCLI_VERSION,
+        "idb.sources": {"source-1": "/srv/idbs"},
+    }
 
 
 def test_resolve_current_ida_version_prefers_env(monkeypatch):
@@ -208,31 +286,6 @@ def test_parse_version_from_windows_registry(monkeypatch):
 
     # the install location is non-standard, so the registry display name is the only version source
     assert parse_version_from_windows_registry(Path(r"C:\IDA91")) == "9.1"
-    assert generate_instance_name(Path(r"C:\IDA91")) == "ida-pro-9.1"
-
-
-def test_parse_instance_version_uses_ida_pro_py_for_nonstandard_directory(tmp_path):
-    ida_dir = tmp_path / "IDA91"
-    python_dir = get_ida_path(ida_dir) / "python"
-    python_dir.mkdir(parents=True)
-    (python_dir / "ida_pro.py").write_text('"""IDA SDK v9.1."""', encoding="utf-8")
-
-    assert str(parse_instance_version("ida91", ida_dir)) == "9.1"
-
-
-def test_select_default_ida_instance_uses_highest_parsed_version(tmp_path):
-    ida91 = tmp_path / "IDA91"
-    python_dir = get_ida_path(ida91) / "python"
-    python_dir.mkdir(parents=True)
-    (python_dir / "ida_pro.py").write_text('"""IDA SDK v9.1."""', encoding="utf-8")
-
-    ida94 = tmp_path / "IDA Professional 9.4"
-
-    assert select_default_ida_instance([("ida-pro-9.4", ida94), ("ida91", ida91)]) == "ida-pro-9.4"
-
-
-def test_select_default_ida_instance_falls_back_to_name_without_versions(tmp_path):
-    assert select_default_ida_instance([("ida-a", tmp_path / "ida-a"), ("ida-z", tmp_path / "ida-z")]) == "ida-z"
 
 
 @pytest.mark.parametrize(

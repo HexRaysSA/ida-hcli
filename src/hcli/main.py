@@ -30,16 +30,14 @@ update_checker: BackgroundUpdateChecker | None = None
 def _get_status_section() -> str:
     """Build a status summary from cheap local state (no network calls)."""
     try:
-        from pathlib import Path
-
         from hcli.lib.config import config_store
         from hcli.lib.constants.auth import CONFIG_CREDENTIALS, CredentialsConfig
         from hcli.lib.ida import (
-            _normalize_install_dir,
-            get_ida_config,
+            FailedToDetectIDAVersion,
+            MissingCurrentInstallationDirectory,
+            find_current_ida_version,
             is_ida_dir,
-            is_idalib_capable_installation,
-            parse_instance_version,
+            resolve_current_ida_install_directory,
         )
 
         lines: list[str] = []
@@ -64,68 +62,31 @@ def _get_status_section() -> str:
                 lines.append(f"  Auth:  [yellow]Not logged in[/yellow] → {get_hcli_display_command()} login")
 
         # -- IDA --
-        instances: dict[str, str] = config_store.get_object("ida.instances", {}) or {}
-        default_name = config_store.get_string("ida.default", "")
-
-        if instances and default_name and default_name in instances:
-            path = Path(instances[default_name])
-            if path.exists() and is_ida_dir(path):
-                version = parse_instance_version(default_name, path)
-                ver = f" {version}" if version else ""
-                lines.append(f"  IDA:   [green]IDA{ver}[/green] at {path}")
-            else:
-                lines.extend(
-                    (
-                        f"  IDA:   [red]Not found[/red] at {path}",
-                        f"         → {get_hcli_display_command()} ida install -d ida-pro:latest -y",
-                    )
-                )
-        elif not instances:
+        try:
+            resolved = resolve_current_ida_install_directory()
+        except MissingCurrentInstallationDirectory:
             lines.extend(
                 (
-                    "  IDA:   [yellow]Not installed[/yellow]",
+                    "  IDA:   [yellow]Not configured[/yellow]",
                     f"         → {get_hcli_display_command()} ida install -d ida-pro:latest -l LICENSE_ID -y",
                     f"         [dim]Find your license ID with: {get_hcli_display_command()} license list[/dim]",
-                    "         [dim]Installing also activates idalib for Python (import idapro).[/dim]",
+                    f"         [dim]Or select an installed IDA with: {get_hcli_display_command()} ida set-default PATH[/dim]",
                 )
             )
         else:
-            valid = sum(1 for p in instances.values() if Path(p).exists() and is_ida_dir(Path(p)))
-            lines.extend(
-                (
-                    f"  IDA:   [yellow]{len(instances)} instance(s), no default set[/yellow] ({valid} valid)",
-                    f"         → {get_hcli_display_command()} ida switch",
+            if is_ida_dir(resolved.path):
+                try:
+                    ver = f" {find_current_ida_version()}"
+                except FailedToDetectIDAVersion:
+                    ver = ""
+                lines.append(f"  IDA:   [green]IDA{ver}[/green] at {resolved.path}")
+            else:
+                lines.extend(
+                    (
+                        f"  IDA:   [red]Not found[/red] at {resolved.path} [dim]({resolved.source})[/dim]",
+                        f"         → {get_hcli_display_command()} ida set-default PATH",
+                    )
                 )
-            )
-
-        # -- idalib (from ida-config.json, independent of hcli default) --
-        try:
-            ida_config = get_ida_config()
-            idalib_dir = ida_config.paths.installation_directory
-            if idalib_dir is not None and idalib_dir.is_absolute():
-                idalib_path = _normalize_install_dir(idalib_dir)
-                if idalib_path.exists() and is_idalib_capable_installation(idalib_path):
-                    # Only show the path when it differs from the hcli default
-                    if default_name and default_name in instances:
-                        hcli_default_path = Path(instances[default_name])
-                        try:
-                            same = hcli_default_path.resolve() == idalib_path.resolve()
-                        except OSError:
-                            same = False
-                    else:
-                        same = False
-                    if same:
-                        lines.append("  idalib: [green]active[/green]")
-                    else:
-                        lines.append(f"  idalib: [green]active[/green] [dim]({idalib_path})[/dim]")
-                else:
-                    lines.append(f"  idalib: [red]not found[/red] at {idalib_path}")
-            elif instances:
-                lines.append(
-                    "  idalib: [yellow]not configured[/yellow] [dim](ida-config.json has no ida-install-dir)[/dim]"
-                )
-        except Exception:
-            pass
 
         return "\n\n\b\n[bold]Status:[/bold]\n" + "\n".join(lines)
     except Exception:

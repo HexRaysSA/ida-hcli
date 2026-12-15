@@ -144,40 +144,25 @@ class IDALauncher:
         return sources
 
     def get_ida_binary(self) -> Path:
-        """Get IDA binary from ida.default/ida.instances config.
-
-        Returns:
-            Path to the IDA binary.
+        """Get the binary of the current IDA installation.
 
         Raises:
-            NoIDAInstallationError: If no IDA installation is configured or found.
+            NoIDAInstallationError: If no IDA installation is configured or its binary is missing.
         """
-        # Try ida.instances configuration first
-        default_instance = config_store.get_string("ida.default", "")
-        instances: dict[str, str] = config_store.get_object("ida.instances", {}) or {}
-
-        if default_instance and default_instance in instances:
-            ida_dir = Path(instances[default_instance])
-            ida_bin = get_ida_binary_path(ida_dir)
-            if ida_bin.exists():
-                logger.debug(f"Using configured IDA: {ida_bin}")
-                return ida_bin
-            else:
-                logger.warning(f"Configured IDA binary not found: {ida_bin}")
-
-        # Fallback to standard discovery
         try:
             ida_dir = find_current_ida_install_directory()
-            ida_bin = get_ida_binary_path(ida_dir)
-            if ida_bin.exists():
-                logger.debug(f"Using discovered IDA: {ida_bin}")
-                return ida_bin
-        except MissingCurrentInstallationDirectory:
-            pass
+        except MissingCurrentInstallationDirectory as e:
+            raise NoIDAInstallationError(
+                f"No IDA installation configured. Use: {get_hcli_display_command()} ida set-default PATH"
+            ) from e
 
-        raise NoIDAInstallationError(
-            f"No IDA installation configured. Use: {get_hcli_display_command()} ida instance add --auto"
-        )
+        ida_bin = get_ida_binary_path(ida_dir)
+        if not ida_bin.exists():
+            raise NoIDAInstallationError(
+                f"IDA binary not found: {ida_bin}. Use: {get_hcli_display_command()} ida set-default PATH"
+            )
+        logger.debug(f"Using IDA: {ida_bin}")
+        return ida_bin
 
     def _get_ida_dir_from_binary(self, ida_bin: Path) -> Path:
         """Derive the IDA installation directory from the binary path."""
