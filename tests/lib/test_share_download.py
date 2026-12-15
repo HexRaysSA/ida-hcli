@@ -1,7 +1,7 @@
 """Shared files are user files: a download must return the share that was asked for."""
 
 import asyncio
-from collections.abc import Iterator
+from collections.abc import AsyncIterator, Iterator
 from pathlib import Path
 
 import httpx
@@ -45,3 +45,30 @@ def test_shares_with_same_name_and_size_keep_their_own_content(tmp_path: Path, c
     assert first.read_bytes() == b"first share"
     assert second.read_bytes() == b"other share"
     assert not any(path.is_file() for path in cache.rglob("*"))
+
+
+BROKEN = "https://storage.example/shares/ccc/report.idb"
+
+
+def _broken_client() -> APIClient:
+    async def body() -> AsyncIterator[bytes]:
+        yield b"partial"
+        raise httpx.ReadError("connection lost")
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(200, content=body())
+
+    client = APIClient()
+    client.client = httpx.AsyncClient(transport=httpx.MockTransport(handler))
+    return client
+
+
+def test_interrupted_download_keeps_the_existing_file(tmp_path: Path, cache: Path) -> None:
+    existing = tmp_path / "report.idb"
+    existing.write_bytes(b"local work")
+
+    with pytest.raises(httpx.ReadError):
+        asyncio.run(download_shared_file(_broken_client(), BROKEN, tmp_path, "report.idb"))
+
+    assert existing.read_bytes() == b"local work"
+    assert [path.name for path in tmp_path.iterdir() if path.is_file()] == ["report.idb"]
