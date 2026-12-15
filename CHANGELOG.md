@@ -3,7 +3,7 @@
 ## [0.30.0] - 2026-12-15
 
 ### Added
-- Run `hcli mcp install` to set up IDA MCP for OpenCode
+- Run `hcli mcp install` to install IDA MCP for OpenCode
 - Answer "Log in now?" when a command finds an expired login, and the command continues after the login
 
 ### Fixed
