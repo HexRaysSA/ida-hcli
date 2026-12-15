@@ -8,7 +8,7 @@
 ### Changed
 - Run `hcli ida set-default PATH` to select the IDA installation that hcli and idalib use
 - Run `hcli ida install --set-default` to select the new installation for every IDA edition
-- Keep using hcli after the access token expires, because hcli renews the login with the stored refresh token
+- Keep using hcli after the access token expires, without a new login
 - Run `hcli logout` to also end the login session on the Hex-Rays server
 
 ### Deprecated
