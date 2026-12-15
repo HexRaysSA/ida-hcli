@@ -440,3 +440,29 @@ def test_renewal_retries_when_another_process_renews_at_the_same_time(gotrue, tm
     assert service.get_access_token() == "access-2"
     stored = _stored_login(tmp_path)
     assert (stored.token, stored.refresh_token) == ("access-2", "refresh-2")
+
+
+def test_logout_ends_session_that_another_process_renewed(gotrue, tmp_path):
+    login = gotrue.issue()
+    _store_login(tmp_path, login["access_token"], login["refresh_token"])
+    logout = _service(gotrue, tmp_path)
+    gotrue.access_tokens.pop(login["access_token"])
+    _service(gotrue, tmp_path)
+    renewed = _stored_login(tmp_path)
+
+    assert logout.remove_credentials(EMAIL)
+
+    assert renewed.refresh_token not in gotrue.refresh_tokens
+
+
+def test_new_login_ends_session_that_another_process_renewed(gotrue, tmp_path):
+    login = gotrue.issue()
+    _store_login(tmp_path, login["access_token"], login["refresh_token"])
+    long_running = _service(gotrue, tmp_path)
+    gotrue.access_tokens.pop(login["access_token"])
+    _service(gotrue, tmp_path)
+    renewed = _stored_login(tmp_path)
+
+    long_running.verify_otp(EMAIL, "123456")
+
+    assert renewed.refresh_token not in gotrue.refresh_tokens

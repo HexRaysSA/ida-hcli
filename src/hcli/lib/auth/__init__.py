@@ -415,8 +415,10 @@ class AuthService:
     def remove_credentials(self, name: str) -> bool:
         """Remove the credentials, and end the server session of an interactive login."""
         source = self._auth_config.credentials.get(name) if self._auth_config else None
-        if source and source.type == CredentialType.INTERACTIVE and not self._end_server_session(source):
-            logger.warning("could not end the server session of %s", source.email)
+        if source and source.type == CredentialType.INTERACTIVE:
+            self._take_tokens_renewed_elsewhere(source)
+            if not self._end_server_session(source):
+                logger.warning("could not end the server session of %s", source.email)
         if self._auth_config and self._auth_config.remove_credentials(name):
             self._save_auth_config()
             # Reload current source if we removed the active one
@@ -427,6 +429,9 @@ class AuthService:
 
     def _end_server_session(self, source: Credentials) -> bool:
         """End the server session of an interactive login, so that copies of its refresh token stop working.
+
+        The caller first takes the tokens that another process stored, because the tokens that
+        this process loaded can be spent.
 
         Return False if the session may still be active.
         """
@@ -566,6 +571,7 @@ class AuthService:
             existing_source = self._auth_config.find_credentials_by_email_and_type(email, CredentialType.INTERACTIVE)
 
         if existing_source:
+            self._take_tokens_renewed_elsewhere(existing_source)
             previous = existing_source.model_copy()
 
             # Update existing credentials with new token
