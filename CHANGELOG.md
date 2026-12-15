@@ -164,20 +164,20 @@
 ## [0.25.0] - 2026-09-22
 
 ### Added
+- `dependencies` field in `ida-plugin.json` for declaring companion plugins. Declared dependencies are resolved across all configured repositories and installed as independent top-level plugins during `install` and `upgrade`. Use `name@host` to pin a dependency to a specific repository. On uninstall, HCLI lists dependency plugins and offers to remove them (`--yes` to confirm automatically)
 - Recursive plugin dependency installation: dependencies that declare their own dependencies are resolved transitively
 
 ## [0.24.0] - 2026-09-14
 
 ### Added
 - Add `--allowed-editions` to `hcli asset put` to gate an asset by licence edition, addon code, or `any_edition`
-- Named plugin repositories with two defaults: `community` (public, anonymous) and `hexrays` (private, requires login with an active IDA license). Custom repositories can be added with `hcli plugin repo add`.
-- `hcli plugin repo list | add | remove | set-default` commands for managing repositories.
-- `repo/name` syntax for installing plugins from a specific repository, e.g. `hcli plugin install hexrays/some-plugin`.
-- `dependencies` field in `ida-plugin.json` for declaring companion plugins. Declared dependencies are resolved across all configured repositories and installed as independent top-level plugins during `install` and `upgrade`. Use `name@host` to pin a dependency to a specific repository. On uninstall, HCLI lists dependency plugins and offers to remove them (`--yes` to confirm automatically).
+- Named plugin repositories with two defaults: `community` (public, anonymous) and `hexrays` (private, requires login with an active IDA license). Custom repositories can be added with `hcli plugin repo add`
+- `hcli plugin repo list | add | remove | set-default` commands for managing repositories
+- `repo/name` syntax for installing plugins from a specific repository, e.g. `hcli plugin install hexrays/some-plugin`
 
 ### Changed
-- Community plugins are fetched from the Hex-Rays portal (`community.plugins.hex-rays.com`).
-- `hcli plugin search` spans all configured repositories and reports any it could not reach.
+- Community plugins are fetched from the Hex-Rays portal (`community.plugins.hex-rays.com`)
+- `hcli plugin search` spans all configured repositories and reports any it could not reach
 
 ## [0.21.0] - 2026-09-03
 
