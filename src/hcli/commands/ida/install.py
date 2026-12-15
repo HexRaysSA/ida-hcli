@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-import json
 import logging
 import os
 import sys
@@ -12,17 +11,15 @@ import rich_click as click
 from rich.prompt import Confirm
 
 from hcli.commands.download import download
+from hcli.commands.ida.set_default import write_ida_install_dir
 from hcli.commands.license.common import uses_legacy_license_format
 from hcli.commands.license.get import get_license
 from hcli.lib.auth import get_auth_service
 from hcli.lib.commands import async_command, ensure_login
-from hcli.lib.config import config_store
 from hcli.lib.console import console, stderr_console
 from hcli.lib.ida import (
     IdaProduct,
     accept_eula,
-    add_instance_to_config,
-    generate_instance_name,
     get_default_ida_install_directory,
     get_ida_config_path,
     get_ida_path,
@@ -34,7 +31,7 @@ from hcli.lib.ida import (
 )
 from hcli.lib.ida.python import probe_current_python_info, resolve_current_python
 from hcli.lib.ida.python.environment import warn_python_environment
-from hcli.lib.util.io import get_hcli_display_command, get_os
+from hcli.lib.util.io import _quote_for_shell, get_hcli_display_command, get_os
 
 logger = logging.getLogger(__name__)
 
@@ -128,11 +125,9 @@ async def install(
 
             if install_dir_path.exists():
                 if is_ida_dir(install_dir_path):
-                    instance_name = generate_instance_name(install_dir_path)
                     console.print(
                         f"\n[yellow]IDA is already installed at {install_dir_path}[/yellow]\n\n"
-                        f"  To set it as the default: [bold]{get_hcli_display_command()} ida switch {instance_name}[/bold]\n"
-                        f"  To reinstall, first remove it: [bold]{get_hcli_display_command()} ida remove {instance_name}[/bold]\n"
+                        f"  To set it as the default: [bold]{get_hcli_display_command()} ida set-default {_quote_for_shell(str(install_dir_path))}[/bold]\n"
                     )
                 else:
                     console.print(
@@ -185,12 +180,7 @@ async def install(
                     license_format = " (IDA 9.0 format, if the license has one)" if legacy_license else ""
                     actions.append(f"Install license{license_format} to: {get_license_dir(install_dir_path)}")
                 if set_default:
-                    actions.extend(
-                        [
-                            "Set as hcli default IDA instance",
-                            f"Update default IDA path in: {get_ida_config_path()} (only if the installation includes idalib)",
-                        ]
-                    )
+                    actions.append(f"Set as default in: {get_ida_config_path()}")
                 if eula:
                     actions.append("Accept EULA (only if the installation includes idalib)")
 
@@ -223,49 +213,7 @@ async def install(
                     install_license(lf, license_dir_path)
 
             if set_default:
-                instances: dict[str, str] = config_store.get_object("ida.instances", {}) or {}
-                base_instance_name = generate_instance_name(install_dir_path)
-                instance_name = base_instance_name
-                i = 2
-                while (
-                    instance_name in instances
-                    and Path(instances[instance_name]).resolve() != install_dir_path.resolve()
-                ):
-                    instance_name = f"{base_instance_name}-{i}"
-                    i += 1
-                if instance_name not in instances:
-                    add_instance_to_config(instance_name, install_dir_path)
-                config_store.set_string("ida.default", instance_name)
-                console.print(f"[grey69]Set hcli default IDA instance: {instance_name}[/grey69]")
-
-                if is_idalib_capable_installation(install_dir_path):
-                    config_path = get_ida_config_path()
-                    if not config_path.exists():
-                        console.print("[yellow]Updating idalib configuration (default installation)...[/yellow]")
-                        config_path.parent.mkdir(parents=True, exist_ok=True)
-                        _ = config_path.write_text(
-                            json.dumps({"Paths": {"ida-install-dir": str(install_dir_path.absolute())}}),
-                            encoding="utf-8",
-                        )
-                        console.print("[grey69]Wrote default ida-config.json[/grey69]")
-                    else:
-                        # we update this without Pydantic validation to ensure we always can make the changes
-                        # and leave config validation to the code that requires interpretation of the file.
-                        doc = json.loads(config_path.read_text(encoding="utf-8"))
-                        if "Paths" not in doc:
-                            doc["Paths"] = {}
-                        existing = doc["Paths"].get("ida-install-dir") or "(empty)"
-                        new = str(install_dir_path.absolute())
-                        doc["Paths"]["ida-install-dir"] = new
-                        _ = config_path.write_text(json.dumps(doc), encoding="utf-8")
-                        console.print("[grey69]Updated idalib default in ida-config.json:[/grey69]")
-                        console.print(f"[grey69]  default install path: {existing}[/grey69]")
-                        console.print(f"[grey69]                     -> {new}[/grey69]")
-                    console.print("[green]idalib activated[/green] — 'import idapro' will use this installation.")
-                else:
-                    console.print(
-                        "[grey69]Left idalib default unchanged; installed IDA does not include idalib[/grey69]"
-                    )
+                write_ida_install_dir(install_dir_path)
 
             # this requires using ida_registry to set some keys
             # which requires idalib to be working
