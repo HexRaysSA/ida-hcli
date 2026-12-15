@@ -10,7 +10,7 @@ from rich.prompt import Confirm
 from rich.table import Table
 
 from hcli.commands.common import safe_ask_async
-from hcli.lib.api.asset import SHARED, Asset, asset
+from hcli.lib.api.asset import SHARED, Asset, asset, download_shared_file
 from hcli.lib.api.common import get_api_client
 from hcli.lib.commands import async_command, auth_command
 from hcli.lib.console import console, stderr_console
@@ -149,13 +149,7 @@ async def perform_download_action(selected_files: list[Asset]) -> None:
                     "(the shared name is not a usable file name).[/yellow]"
                 )
 
-            downloaded_path = await client.download_file(
-                file_info.url,
-                target_dir=output_path,
-                target_filename=filename,
-                force=False,
-                auth=True,
-            )
+            downloaded_path = await download_shared_file(client, file_info.url, output_path, filename)
 
             console.print(f"[green]✓ Downloaded: {downloaded_path}[/green]")
 

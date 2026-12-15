@@ -5,7 +5,7 @@ from pathlib import Path
 import rich_click as click
 from rich.markup import escape
 
-from hcli.lib.api.asset import asset
+from hcli.lib.api.asset import asset, download_shared_file
 from hcli.lib.api.common import get_api_client
 from hcli.lib.commands import async_command, auth_command
 from hcli.lib.console import console, stderr_console
@@ -88,13 +88,8 @@ async def get(shortcode: str, output_dir: Path | None, output_file: Path | None,
             console.print("[red]Error: No download URL available for file[/red]")
             return
 
-        downloaded_path = await client.download_file(
-            file_info.url,
-            target_dir=download_dir,
-            target_filename=filename,
-            force=force,
-            auth=True,
-            trust_filename=trust_filename,
+        downloaded_path = await download_shared_file(
+            client, file_info.url, download_dir, filename, trust_filename=trust_filename
         )
 
         console.print("[green]✓ File downloaded successfully![/green]")

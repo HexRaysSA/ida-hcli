@@ -12,7 +12,7 @@ from pydantic import BaseModel
 from hcli.env import ENV
 from hcli.lib.util.string import get_email_domain
 
-from .common import get_api_client
+from .common import APIClient, get_api_client
 
 SHARED = "shared"
 INSTALLERS = "installers"
@@ -258,6 +258,29 @@ def get_permissions_from_acl_type(acl_type: str, user_email: str) -> dict[str, l
             "allowed_segments": [],
             "allowed_emails": [],
         }
+
+
+async def download_shared_file(
+    client: APIClient,
+    url: str,
+    target_dir: Path,
+    filename: str,
+    *,
+    trust_filename: bool = False,
+) -> str:
+    """Download a shared file to ``target_dir``, overwriting a file of the same name.
+
+    Shares are user files. Two shares can have the same name and size, and the
+    download cache knows a file only by name and size, so shares never use it.
+    """
+    return await client.download_file(
+        url,
+        target_dir=target_dir,
+        target_filename=filename,
+        auth=True,
+        cache=False,
+        trust_filename=trust_filename,
+    )
 
 
 # Global instance
