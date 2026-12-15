@@ -75,8 +75,9 @@ $ hcli ida install --help
 │ --yes                           -y           Auto-accept confirmation prompts      │
 │ --dry-run                                    Show what would be done without       │
 │                                              actually installing                   │
-│ --set-default/--no-set-default               Mark this IDA installation as the     │
-│                                              default                               │
+│ --set-default/--no-set-default               Make this installation the default    │
+│                                              for hcli and idalib (in               │
+│                                              ida-config.json)                      │
 │ --accept-eula/--no-accept-eula  -a/-A        Accept EULA                           │
 │ --install-dir                   -i     TEXT  Install dir                           │
 │ --license-id                    -l     TEXT  License ID (e.g., 96-0000-0000-01)    │
@@ -91,7 +92,7 @@ Now lets run the automated installer, which doesn't show any dialog or popups - 
 
 Note:
 
-  - `--set-default` and `--accept-eula` are on by default: the installation becomes the one idalib and the plugin manager use, and the EULA is accepted without prompting. Pass `--no-set-default` or `-A`/`--no-accept-eula` to opt out. The example spells both out for clarity, but they are redundant
+  - `--set-default` and `--accept-eula` are on by default: the installation becomes the one idalib and the plugin manager use, and the EULA is accepted without prompting. Pass `--no-set-default` or `-A`/`--no-accept-eula` to opt out. To change the default later, see [Selecting an installation](#selecting-an-installation). The example spells both out for clarity, but they are redundant
   - the installer is cached, so a second run reuses the download. `hcli cache clear` deletes the cache. The per-platform cache locations and the `HCLI_CACHE_DIR` override are listed under Cache & Storage in [Environment Variables](../reference/environment-variables.md)
   - `--create-python-environment` sets up a virtualenv for IDAPython at `$IDAUSR/venv` and configures `IDAPYTHON_VENV_EXECUTABLE`; plugins that need Python packages are installed here (see [IDA's Python Environment](ida-python-environment.md))
   - in this example we set `--dry-run`, but you should remove this in real-life
@@ -153,3 +154,13 @@ Would perform the following actions:
 hcli ida install --license-id 96-0000-0000-01 --download-id ida-pro:9.2 --dry-run
 hcli ida install --license-id 96-0000-0000-01 --download-id ida-pro:latest:x64linux --dry-run
 ```
+
+## Selecting an installation
+
+HCLI and idalib use one IDA installation, which `ida-install-dir` in `$IDAUSR/ida-config.json` identifies. To use an installation that is already on disk, or to change to a different one, run:
+
+```bash
+hcli ida set-default "/Applications/IDA Professional 9.2.app"
+```
+
+Run `hcli ida set-default` without a path to see the current installation and the installations that HCLI finds in the standard locations. [How HCLI Finds IDA](../reference/ida-detection.md) describes the overrides that take priority over `ida-config.json`.
