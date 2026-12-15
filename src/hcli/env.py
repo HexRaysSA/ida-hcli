@@ -24,21 +24,6 @@ def _env_optional(name: str) -> str | None:
     return os.getenv(name) or None
 
 
-def _env_int(name: str, default: int) -> int:
-    """Parse an integer environment variable, falling back to *default* on a bad value.
-
-    Parsed at class-body eval and imported by the CLI entrypoint, so a malformed
-    value must not raise — that would brick every command, not just the feature.
-    """
-    raw = os.getenv(name)
-    if raw is None:
-        return default
-    try:
-        return int(raw.strip())
-    except ValueError:
-        return default
-
-
 class _LiveEnvOptional:
     """An optional environment variable read on every access.
 
