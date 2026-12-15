@@ -357,18 +357,20 @@ class APIClient:
                     total=total_size if total_size > 0 else None,
                 )
 
+                # A failed download must not replace an existing file with a partial one.
+                partial = path.with_name(f"{path.name}.part")
                 try:
-                    with open(path, "wb") as f:  # noqa: ASYNC230
+                    with open(partial, "wb") as f:  # noqa: ASYNC230
                         async for chunk in response.aiter_bytes(chunk_size=8192):
                             f.write(chunk)
                             if total_size > 0:
                                 progress.update(download_task, advance=len(chunk))
-                except OSError as e:
-                    if e.errno == errno.ENOSPC:
-                        if path.exists():
-                            path.unlink()
+                except BaseException as e:
+                    partial.unlink(missing_ok=True)
+                    if isinstance(e, OSError) and e.errno == errno.ENOSPC:
                         raise NoSpaceError(path.parent) from e
                     raise
+                partial.replace(path)
 
 
 # Global API client instance
