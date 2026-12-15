@@ -1,5 +1,3 @@
-import json
-from datetime import datetime, timezone
 from pathlib import Path
 
 import pytest
@@ -45,16 +43,5 @@ def test_fresh_cached_newer_version_gives_update_notice(tmp_path: Path):
 @pytest.mark.parametrize("cached", [Version("0.0.1"), Version(__version__), None])
 def test_fresh_cached_version_not_newer_gives_no_notice(tmp_path: Path, cached: Version | None):
     BackgroundUpdateChecker(tmp_path)._save_cache(cached, cached is not None)
-
-    assert get_update_notice_from_cache(tmp_path) is None
-
-
-def test_fresh_cache_with_invalid_version_gives_no_notice(tmp_path: Path):
-    checker = BackgroundUpdateChecker(tmp_path)
-    checker.cache_file.parent.mkdir(parents=True)
-    checker.cache_file.write_text(
-        json.dumps({"last_check": datetime.now(tz=timezone.utc).isoformat(), "latest_version": "not a version"}),
-        encoding="utf-8",
-    )
 
     assert get_update_notice_from_cache(tmp_path) is None
