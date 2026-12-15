@@ -62,8 +62,9 @@ def safe_download_filename(filename: str, *, fallback: str = SAFE_DOWNLOAD_FILEN
     ``fallback``. Characters Windows forbids in a file name (``*``, ``?``,
     ``:``, and quotes or brackets) are replaced with ``_``, and a Windows device
     name such as ``CON`` or ``nul.txt`` gets a ``_`` prefix, so the result can
-    be created on both platforms. A normal name, including spaces and a leading
-    dot, is returned unchanged.
+    be created on both platforms. A name with a leading dot, such as
+    ``.bashrc``, also gets a ``_`` prefix, so a download cannot create a hidden
+    file. A normal name, including spaces, is returned unchanged.
     """
     if not filename:
         return fallback
@@ -83,7 +84,7 @@ def safe_download_filename(filename: str, *, fallback: str = SAFE_DOWNLOAD_FILEN
     leaf = leaf.translate(_WINDOWS_ILLEGAL_FILENAME_CHARS)
     if leaf in ("", ".", ".."):
         return fallback
-    if is_windows_reserved_name(leaf):
+    if leaf.startswith(".") or is_windows_reserved_name(leaf):
         return f"_{leaf}"
     return leaf
 
