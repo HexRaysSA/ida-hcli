@@ -27,7 +27,9 @@ URL = "https://storage.example/bucket/sample.bin?sig=abc"
 CASES = [
     ("report.idb", "report.idb"),
     ("My Report (final).idb", "My Report (final).idb"),
-    (".hidden.idb", ".hidden.idb"),
+    (".hidden.idb", "_.hidden.idb"),
+    (".bashrc", "_.bashrc"),
+    ("sub/.npmrc", "_.npmrc"),
     ("sub/../hcli_probe.txt", "hcli_probe.txt"),
     ("sub/../hcli_probe*.txt", "hcli_probe_.txt"),
     (
@@ -163,6 +165,7 @@ def _download(
         ("C:\\Windows\\System32\\evil.dll", "evil.dll"),
         ("\\\\server\\share\\evil.dll", "evil.dll"),
         ("../outside.txt", "outside.txt"),
+        (".bashrc", "_.bashrc"),
     ],
 )
 def test_download_file_writes_server_filename_inside_target(tmp_path: Path, raw: str, expected: str) -> None:
