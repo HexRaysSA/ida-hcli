@@ -7,10 +7,12 @@ prefixes, and a normal name.
 """
 
 import asyncio
-from pathlib import Path, PurePosixPath, PureWindowsPath
+from collections.abc import Iterator
+from pathlib import Path
 
 import httpx
 import pytest
+from fixtures import temp_env_var
 
 from hcli.commands.share.get import resolve_share_output
 from hcli.lib.api.common import APIClient
@@ -46,16 +48,10 @@ CASES = [
     ("...", "download"),
     ("notes:final.txt", "notes_final.txt"),
     ("foo\x00/../../etc/passwd", "passwd"),
+    ("CON", "_CON"),
+    ("nul.txt", "_nul.txt"),
+    ("sub\\com1.log", "_com1.log"),
 ]
-
-
-def _confined(root: PurePosixPath | PureWindowsPath, name: str) -> None:
-    """A single safe component joins under ``root`` on this path flavour."""
-    child = root / name
-    assert child.parent == root
-    assert child.name == name
-    assert "/" not in name and "\\" not in name and ":" not in name
-    assert name not in ("", ".", "..")
 
 
 @pytest.mark.parametrize(("raw", "expected"), CASES)
@@ -63,14 +59,6 @@ def test_safe_download_filename_reduces_to_one_component(raw: str, expected: str
     assert safe_download_filename(raw) == expected
     # Applying it twice does not rename a name that is already safe.
     assert safe_download_filename(expected) == expected
-
-
-@pytest.mark.parametrize(("raw", "expected"), CASES)
-def test_safe_name_stays_inside_on_posix_and_windows(raw: str, expected: str) -> None:
-    name = safe_download_filename(raw)
-    assert name == expected
-    _confined(PurePosixPath("/downloads"), name)
-    _confined(PureWindowsPath("C:/Users/victim/Downloads"), name)
 
 
 def test_ensure_within_directory_rejects_parents_and_absolute_paths(tmp_path: Path) -> None:
@@ -83,7 +71,7 @@ def test_ensure_within_directory_rejects_parents_and_absolute_paths(tmp_path: Pa
     with pytest.raises(ValueError, match="outside"):
         ensure_within_directory(root, root / ".." / "outside.txt")
     with pytest.raises(ValueError, match="outside"):
-        ensure_within_directory(root, Path("/tmp/mine/victim/ABS_WRITE.txt"))
+        ensure_within_directory(root, tmp_path / "elsewhere" / "ABS_WRITE.txt")
 
 
 def test_ensure_within_directory_rejects_symlink_that_points_outside(tmp_path: Path) -> None:
@@ -103,7 +91,7 @@ def test_resolve_share_output_keeps_explicit_output_file(tmp_path: Path) -> None
     chosen = tmp_path / "nested" / ".." / "renamed-file.idb"
     directory, filename, trusted = resolve_share_output(
         "..\\..\\AppData\\Roaming\\Startup\\pwn-final.txt",
-        tmp_path / "ignored",
+        None,
         chosen,
     )
 
@@ -122,8 +110,6 @@ def test_resolve_share_output_reduces_portal_filename(tmp_path: Path) -> None:
     assert trusted is False
     assert filename == "pwn-final.txt"
     assert directory == (tmp_path / "downloads").resolve()
-    _confined(PurePosixPath(directory.as_posix()), filename)
-    _confined(PureWindowsPath("C:/downloads"), filename)
 
 
 def test_asset_destination_confines_release_asset_name(tmp_path: Path) -> None:
@@ -174,7 +160,6 @@ def _download(
             "..\\..\\AppData\\Roaming\\Microsoft\\Windows\\Start Menu\\Programs\\Startup\\pwn-final.txt",
             "pwn-final.txt",
         ),
-        ("/tmp/mine/victim/ABS_WRITE.txt", "ABS_WRITE.txt"),
         ("C:\\Windows\\System32\\evil.dll", "evil.dll"),
         ("\\\\server\\share\\evil.dll", "evil.dll"),
         ("../outside.txt", "outside.txt"),
@@ -182,24 +167,22 @@ def _download(
 )
 def test_download_file_writes_server_filename_inside_target(tmp_path: Path, raw: str, expected: str) -> None:
     dest = tmp_path / "downloads"
-    outside = tmp_path / "outside.txt"
-    absolute = Path("/tmp/mine/victim/ABS_WRITE.txt")
-    absolute_existed = absolute.exists()
 
-    try:
-        saved = Path(_download(_client(), dest, target_filename=raw, cache=False))
-        assert saved == (dest / expected).resolve()
-        assert saved.read_bytes() == PAYLOAD
-        assert saved.parent == dest.resolve()
-        assert not outside.exists()
-        if not absolute_existed:
-            assert not absolute.exists()
-        # A rewritten portal string must not also be created as a literal filename.
-        if raw != expected:
-            assert not any(path.name == raw for path in dest.iterdir())
-    finally:
-        if not absolute_existed and absolute.is_file() and absolute.read_bytes() == PAYLOAD:
-            absolute.unlink()
+    saved = Path(_download(_client(), dest, target_filename=raw, cache=False))
+
+    assert saved == (dest / expected).resolve()
+    assert saved.read_bytes() == PAYLOAD
+    assert [path for path in tmp_path.rglob("*") if path.is_file()] == [saved]
+
+
+def test_download_file_absolute_server_filename_stays_inside_target(tmp_path: Path) -> None:
+    dest = tmp_path / "downloads"
+    absolute = tmp_path / "elsewhere" / "ABS_WRITE.txt"
+
+    saved = Path(_download(_client(), dest, target_filename=str(absolute), cache=False))
+
+    assert saved == (dest / "ABS_WRITE.txt").resolve()
+    assert not absolute.exists()
 
 
 def test_download_file_trusted_output_name_is_not_rewritten(tmp_path: Path) -> None:
@@ -214,9 +197,6 @@ def test_download_file_trusted_output_name_is_not_rewritten(tmp_path: Path) -> N
     explicit = Path(_download(_client(), dest, target_filename="notes: final.idb", trust_filename=True, cache=False))
     assert explicit.name == "notes: final.idb"
     assert explicit.read_bytes() == PAYLOAD
-    # The same characters are replaced when the name comes from the server,
-    # because Windows cannot create them.
-    assert safe_download_filename("notes: final.idb") == "notes_ final.idb"
 
 
 def test_download_file_trusted_parent_traversal_is_refused(tmp_path: Path) -> None:
@@ -241,9 +221,14 @@ def test_download_file_url_tail_cannot_escape(tmp_path: Path) -> None:
     assert nested.read_bytes() == PAYLOAD
 
 
-def test_download_file_cache_key_cannot_escape_cache(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    cache = tmp_path / "cache"
-    monkeypatch.setenv("HCLI_CACHE_DIR", str(cache))
+@pytest.fixture
+def cache(tmp_path: Path) -> Iterator[Path]:
+    path = tmp_path / "cache"
+    with temp_env_var("HCLI_CACHE_DIR", str(path)):
+        yield path
+
+
+def test_download_file_cache_key_cannot_escape_cache(tmp_path: Path, cache: Path) -> None:
     dest = tmp_path / "downloads"
     escape = tmp_path / "escaped"
 
@@ -254,9 +239,7 @@ def test_download_file_cache_key_cannot_escape_cache(tmp_path: Path, monkeypatch
     assert not any(path.is_file() for path in tmp_path.rglob("*"))
 
 
-def test_download_file_nested_asset_key_stays_in_cache(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    cache = tmp_path / "cache"
-    monkeypatch.setenv("HCLI_CACHE_DIR", str(cache))
+def test_download_file_nested_asset_key_stays_in_cache(tmp_path: Path, cache: Path) -> None:
     dest = tmp_path / "downloads"
     key = "release/9.2/ida-pro/ida-pro_92_x64linux.run"
 
@@ -268,9 +251,7 @@ def test_download_file_nested_asset_key_stays_in_cache(tmp_path: Path, monkeypat
     assert cached.resolve().is_relative_to((cache / "downloads").resolve())
 
 
-def test_download_file_caches_sanitized_filename(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    cache = tmp_path / "cache"
-    monkeypatch.setenv("HCLI_CACHE_DIR", str(cache))
+def test_download_file_caches_sanitized_filename(tmp_path: Path, cache: Path) -> None:
     dest = tmp_path / "downloads"
     raw = "..\\..\\AppData\\Roaming\\Microsoft\\Windows\\Start Menu\\Programs\\Startup\\pwn-final.txt"
 
@@ -282,9 +263,7 @@ def test_download_file_caches_sanitized_filename(tmp_path: Path, monkeypatch: py
     assert [path.name for path in cache.rglob("*") if path.is_file()] == ["pwn-final.txt"]
 
 
-def test_release_asset_cache_confines_asset_name(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    cache = tmp_path / "cache"
-    monkeypatch.setenv("HCLI_CACHE_DIR", str(cache))
+def test_release_asset_cache_confines_asset_name(tmp_path: Path, cache: Path) -> None:
     asset = GitHubReleaseAsset(
         name="..\\..\\..\\..\\..\\pwn-final.txt",
         content_type="application/zip",

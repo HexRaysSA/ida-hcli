@@ -20,6 +20,7 @@ import zstandard
 from pydantic import BaseModel, ConfigDict, ValidationError, field_validator
 
 from hcli.lib.packs.errors import InvalidReleaseError
+from hcli.lib.util.io import is_windows_reserved_name
 
 RELEASE_SCHEMA_VERSION: Final = 1
 SHA256_PATTERN: Final = re.compile(r"^[0-9a-f]{64}$")
@@ -29,9 +30,6 @@ SAFE_SEGMENT_PATTERN: Final = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._+-]*$")
 PACK_SUFFIX: Final = ".tar.zst"
 # A published pack filename, ``<platform>-<group>-<arch>-r<revision>.tar.zst``.
 PACK_FILENAME_PATTERN: Final = re.compile(rf"^(?P<name>.+)-r(?P<revision>\d+){re.escape(PACK_SUFFIX)}$")
-WINDOWS_RESERVED_NAMES: Final = frozenset(
-    {"CON", "PRN", "AUX", "NUL", *(f"COM{n}" for n in range(1, 10)), *(f"LPT{n}" for n in range(1, 10))}
-)
 
 
 class PackFormat(str, Enum):
@@ -56,7 +54,7 @@ def is_safe_segment(segment: str) -> bool:
     """
     if not SAFE_SEGMENT_PATTERN.fullmatch(segment) or segment.endswith("."):
         return False
-    return segment.split(".", 1)[0].upper() not in WINDOWS_RESERVED_NAMES
+    return not is_windows_reserved_name(segment)
 
 
 def _check_relative_path(value: str) -> str:
