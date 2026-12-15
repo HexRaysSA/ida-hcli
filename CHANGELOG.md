@@ -169,6 +169,14 @@
 
 ### Added
 - Add `--allowed-editions` to `hcli asset put` to gate an asset by licence edition, addon code, or `any_edition`
+- Named plugin repositories with two defaults: `community` (public, anonymous) and `hexrays` (private, requires login with an active IDA license). Custom repositories can be added with `hcli plugin repo add`.
+- `hcli plugin repo list | add | remove | set-default` commands for managing repositories.
+- `repo/name` syntax for installing plugins from a specific repository, e.g. `hcli plugin install hexrays/some-plugin`.
+- `dependencies` field in `ida-plugin.json` for declaring companion plugins. Declared dependencies are resolved across all configured repositories and installed as independent top-level plugins during `install` and `upgrade`. Use `name@host` to pin a dependency to a specific repository. On uninstall, HCLI lists dependency plugins and offers to remove them (`--yes` to confirm automatically).
+
+### Changed
+- Community plugins are fetched from the Hex-Rays portal (`community.plugins.hex-rays.com`).
+- `hcli plugin search` spans all configured repositories and reports any it could not reach.
 
 ## [0.21.0] - 2026-09-03
 
@@ -315,3 +323,26 @@
 ### Fixed
 - Incorrect OS references
 - Additional GitHub rate limiting edge cases
+
+## [0.12.6] - 2025-10-23
+
+### Added
+- Plugin API for settings management
+
+### Fixed
+- Network error messaging improvements
+- Removed test binary from distribution
+
+## [0.12.5] - 2025-10-16
+
+### Added
+- `--yes` flag for auto-confirmation on IDA installation
+- Enhanced plugin linting features
+
+### Changed
+- Improved plugin installation workflow
+
+## [0.12.4] - 2025-10-03
+
+### Changed
+- Project now published under MIT License
