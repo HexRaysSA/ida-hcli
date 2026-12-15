@@ -1,5 +1,9 @@
 --8<-- "CHANGELOG.md"
 
+## Other Releases
+
+For releases that are not on this page, such as the releases before 0.12.4, see the [GitHub Releases page](https://github.com/HexRaysSA/ida-hcli/releases).
+
 ## Upgrade Instructions
 
 ### General Upgrade Process
