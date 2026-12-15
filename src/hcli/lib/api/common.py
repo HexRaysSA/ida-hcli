@@ -365,12 +365,13 @@ class APIClient:
                             f.write(chunk)
                             if total_size > 0:
                                 progress.update(download_task, advance=len(chunk))
-                except BaseException as e:
-                    partial.unlink(missing_ok=True)
-                    if isinstance(e, OSError) and e.errno == errno.ENOSPC:
+                    partial.replace(path)
+                except OSError as e:
+                    if e.errno == errno.ENOSPC:
                         raise NoSpaceError(path.parent) from e
                     raise
-                partial.replace(path)
+                finally:
+                    partial.unlink(missing_ok=True)
 
 
 # Global API client instance
