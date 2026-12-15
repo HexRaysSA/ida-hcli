@@ -30,6 +30,7 @@ from pydantic import (
     model_validator,
 )
 
+from hcli.lib.util.io import is_windows_reserved_name
 from hcli.lib.util.logging import m
 
 logger = logging.getLogger(__name__)
@@ -422,11 +423,6 @@ def is_valid_plugin_name(name: str) -> bool:
 
 IDAUSR_TOKEN = "$IDAUSR"
 CONFIG_TEMPLATE_ROOT = "cfg"
-WINDOWS_RESERVED_NAMES = frozenset(
-    {"CON", "PRN", "AUX", "NUL", "CONIN$", "CONOUT$", "CLOCK$"}
-    | {f"COM{i}" for i in range(10)}
-    | {f"LPT{i}" for i in range(10)}
-)
 # Base names, in lower case, of the files and directories in `$IDADIR/cfg` of IDA 9.0 to 9.5.
 IDA_CONFIG_NAMES = frozenset(
     [
@@ -617,7 +613,7 @@ def validate_config_template_destination_component(component: str, destination: 
         raise ValueError(f"destination contains a character that is not valid in a path: '{destination}'")
     if component.endswith((".", " ")):
         raise ValueError(f"destination path components must not end with '.' or ' ': '{destination}'")
-    if component.split(".", maxsplit=1)[0].rstrip(" ").upper() in WINDOWS_RESERVED_NAMES:
+    if is_windows_reserved_name(component):
         raise ValueError(f"destination contains a name reserved on Windows: '{component}' in '{destination}'")
 
 

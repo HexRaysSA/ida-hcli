@@ -36,6 +36,18 @@ SAFE_DOWNLOAD_FILENAME: str = "download"
 # CreateFile fails on them, so a download would error instead of saving.
 _WINDOWS_ILLEGAL_FILENAME_CHARS = str.maketrans({ord(char): "_" for char in '<>:"|?*'})
 
+# Device names that Windows opens instead of a file, also with any extension (`nul.txt`).
+WINDOWS_RESERVED_NAMES = frozenset(
+    {"CON", "PRN", "AUX", "NUL", "CONIN$", "CONOUT$", "CLOCK$"}
+    | {f"COM{i}" for i in range(10)}
+    | {f"LPT{i}" for i in range(10)}
+)
+
+
+def is_windows_reserved_name(component: str) -> bool:
+    """Whether Windows treats this path component as a device, such as `CON` or `nul.txt`."""
+    return component.split(".", maxsplit=1)[0].rstrip(" ").upper() in WINDOWS_RESERVED_NAMES
+
 
 def safe_download_filename(filename: str, *, fallback: str = SAFE_DOWNLOAD_FILENAME) -> str:
     """Reduce an untrusted file name to a single path component.
@@ -48,7 +60,8 @@ def safe_download_filename(filename: str, *, fallback: str = SAFE_DOWNLOAD_FILEN
     Empty names, ``.``, ``..`` (including forms Windows normalizes into those
     by stripping trailing dots and spaces), and control characters become
     ``fallback``. Characters Windows forbids in a file name (``*``, ``?``,
-    ``:``, and quotes or brackets) are replaced with ``_``, so the result can
+    ``:``, and quotes or brackets) are replaced with ``_``, and a Windows device
+    name such as ``CON`` or ``nul.txt`` gets a ``_`` prefix, so the result can
     be created on both platforms. A normal name, including spaces and a leading
     dot, is returned unchanged.
     """
@@ -70,6 +83,8 @@ def safe_download_filename(filename: str, *, fallback: str = SAFE_DOWNLOAD_FILEN
     leaf = leaf.translate(_WINDOWS_ILLEGAL_FILENAME_CHARS)
     if leaf in ("", ".", ".."):
         return fallback
+    if is_windows_reserved_name(leaf):
+        return f"_{leaf}"
     return leaf
 
 
