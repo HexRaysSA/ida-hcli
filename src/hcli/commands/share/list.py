@@ -15,7 +15,7 @@ from hcli.lib.api.common import get_api_client
 from hcli.lib.commands import async_command, auth_command
 from hcli.lib.console import console, stderr_console
 from hcli.lib.constants import cli
-from hcli.lib.util.io import safe_download_filename
+from hcli.lib.util.io import ensure_within_directory, safe_download_filename
 
 
 @auth_command()
@@ -129,6 +129,21 @@ async def perform_download_action(selected_files: list[Asset]) -> None:
         try:
             console.print(f"\n[blue]Downloading {file.filename}...[/blue]")
 
+            raw_name = file.filename or ""
+            filename = safe_download_filename(raw_name)
+            if filename != raw_name:
+                console.print(
+                    f"[yellow]Saving {escape(file.code or '')} as {escape(filename)} "
+                    "(the shared name is not a usable file name).[/yellow]"
+                )
+
+            target_path = ensure_within_directory(output_path, output_path / filename)
+            if target_path.exists():
+                console.print(f"[yellow]Warning: File already exists: {escape(str(target_path))}[/yellow]")
+                if not await safe_ask_async(questionary.confirm("Overwrite existing file?", default=False)):
+                    console.print(f"[yellow]Skipped {escape(filename)}[/yellow]")
+                    continue
+
             # Get download URL
             file_info = await asset.get_shared_file_by_code(file.code or "", file.version)
 
@@ -140,14 +155,6 @@ async def perform_download_action(selected_files: list[Asset]) -> None:
             if not file_info.url:
                 console.print(f"[red]✗ No download URL available for {file.filename}[/red]")
                 continue
-
-            raw_name = file.filename or ""
-            filename = safe_download_filename(raw_name)
-            if filename != raw_name:
-                console.print(
-                    f"[yellow]Saving {escape(file.code or '')} as {escape(filename)} "
-                    "(the shared name is not a usable file name).[/yellow]"
-                )
 
             downloaded_path = await download_shared_file(client, file_info.url, output_path, filename)
 
