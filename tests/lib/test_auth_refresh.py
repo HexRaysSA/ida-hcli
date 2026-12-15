@@ -466,3 +466,26 @@ def test_new_login_ends_session_that_another_process_renewed(gotrue, tmp_path):
     long_running.verify_otp(EMAIL, "123456")
 
     assert renewed.refresh_token not in gotrue.refresh_tokens
+
+
+@pytest.mark.skipif(os.name != "posix" or os.geteuid() == 0, reason="POSIX permissions that bind the user")
+def test_next_save_writes_change_that_failed_to_save(gotrue, tmp_path):
+    first = gotrue.issue()
+    _store_login(tmp_path, first["access_token"], first["refresh_token"])
+    second = gotrue.issue(email="other@example.com")
+    _store_login(tmp_path, second["access_token"], second["refresh_token"], email="other@example.com", default=False)
+    service = _service(gotrue, tmp_path)
+    (tmp_path / "config.json").chmod(0o400)
+    tmp_path.chmod(0o500)
+    try:
+        with pytest.raises(OSError):
+            service.set_default_credentials("other@example.com")
+    finally:
+        tmp_path.chmod(0o700)
+        (tmp_path / "config.json").chmod(0o600)
+
+    service.get_user()
+
+    data = ConfigStore(tmp_path).get_object(CONFIG_CREDENTIALS)
+    assert data is not None
+    assert CredentialsConfig(**data).default == "other@example.com"
