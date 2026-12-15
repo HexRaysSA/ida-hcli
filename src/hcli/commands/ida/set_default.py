@@ -55,7 +55,9 @@ def set_default_ida_install_dir(path: Path) -> None:
         write_ida_install_dir(install_dir)
         return
 
-    console.print(f"Usage: {get_hcli_display_command()} ida set-default PATH (an IDA installation directory)")
+    console.print(
+        f"[grey69]Give the path of an IDA installation: {get_hcli_display_command()} ida set-default PATH[/grey69]"
+    )
     raise click.exceptions.Exit(1)
 
 

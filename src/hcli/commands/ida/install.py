@@ -174,7 +174,7 @@ async def install(
             if dry_run:
                 console.print("\n[bold cyan]Dry run mode - no changes will be made[/bold cyan]")
                 # whether the installation includes idalib is only known after extraction,
-                # and the idalib configuration and EULA acceptance depend on it.
+                # and EULA acceptance depends on it.
                 actions = [f"Extract installer to: {install_dir_path}"]
                 if license_id:
                     license_format = " (IDA 9.0 format, if the license has one)" if legacy_license else ""

@@ -10,7 +10,7 @@ HCLI reads the IDA-related environment variables (`HCLI_IDAUSR`, `HCLI_CURRENT_I
 
 HCLI checks `$HCLI_CURRENT_IDA_INSTALL_DIR` first, which exists as an explicit override for automation. Inside IDA, the directory of the running IDA (`ida_diskio.idadir()`) comes next, then `$IDADIR`, which is set when HCLI runs inside an IDA execution context. Finally HCLI reads the `ida-install-dir` entry in `$IDAUSR/ida-config.json`. When none of these sources gives a directory, HCLI stops with an error. It does not select one of the installations it can discover.
 
-`ida-config.json` is the only place that stores the selected installation. idalib reads the same entry, so `import idapro` loads the installation that HCLI manages. `hcli ida set-default /path/to/ida` and `hcli ida install ... --set-default` write this entry and keep all other keys in the file. `hcli ida set-default` without a path shows the current installation and the installations that HCLI discovers.
+HCLI stores the selected installation only in `ida-config.json`. idalib reads the same entry, so `import idapro` loads the installation that HCLI manages. `hcli ida set-default /path/to/ida` and `hcli ida install ... --set-default` write this entry and keep all other keys in the file. `hcli ida set-default` without a path shows the current installation and the installations that HCLI discovers.
 
 On macOS a configured path may be either the `.app` bundle or its inner `Contents/MacOS` directory; both are normalized to the bundle root.
 
