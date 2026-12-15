@@ -103,23 +103,6 @@ class ENV:
     LUMINA_API_KEY = _LiveEnvOptional()
     HCLI_PACKS_STATE_DIR = _LiveEnvOptional()
 
-    # KE download settings
-    HCLI_KE_DOWNLOADS_DIR: str | None = _env_optional("HCLI_KE_DOWNLOADS_DIR")
-    HCLI_KE_DOWNLOADS_RETENTION_DAYS: int = _env_int("HCLI_KE_DOWNLOADS_RETENTION_DAYS", 3)
-    # Allow KE deep links to download from private/loopback/link-local hosts. Off by
-    # default so a clicked ida:// link cannot make hcli reach internal services; set
-    # to true/yes/on/1 for self-hosted KE deployments on an internal network.
-    HCLI_KE_ALLOW_PRIVATE_HOSTS: bool = _env_bool("HCLI_KE_ALLOW_PRIVATE_HOSTS")
-    # Suppress the "open downloaded IDB in IDA?" confirmation prompt. The KE download
-    # path is reachable from any web page, so by default hcli asks before handing
-    # attacker-influenced content to IDA; set to true/yes/on/1 for one-click flows.
-    HCLI_KE_SKIP_CONFIRM: bool = _env_bool("HCLI_KE_SKIP_CONFIRM")
-    # Optional cap (in MB) on a single KE asset download; 0 means no limit. Downloads
-    # always stream to disk regardless, so this only bounds total bytes written.
-    # Clamp negatives to 0: a misconfigured "-1" must not silently disable the cap
-    # (the consumer's `> 0` test would otherwise read a negative value as "no limit").
-    HCLI_KE_MAX_DOWNLOAD_MB: int = max(0, _env_int("HCLI_KE_MAX_DOWNLOAD_MB", 0))
-
 
 # Constants
 CONFIG_API_KEY = "apiKey"

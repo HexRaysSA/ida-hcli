@@ -26,16 +26,16 @@ class TestOpenArgSeparator:
 
         runner = CliRunner()
         with patch("hcli.commands.ida.open.HANDLERS", [fake]):
-            result = runner.invoke(open_ida_link, ["--", "ida://ke/x.i64/functions?url=http://h/a"])
+            result = runner.invoke(open_ida_link, ["--", "ida://malwares/x.i64/functions?rva=0x1000"])
 
         assert result.exit_code == 0, result.output
-        assert captured.get("uri") == "ida://ke/x.i64/functions?url=http://h/a"
+        assert captured.get("uri") == "ida://malwares/x.i64/functions?rva=0x1000"
 
     def test_injected_option_after_separator_is_rejected(self):
         # Simulates %1 = `x" --no-launch "` → `ida open -- "x" --no-launch ""`.
         # After `--`, the extra tokens are positionals; open takes only one → error.
         runner = CliRunner()
-        result = runner.invoke(open_ida_link, ["--", "ida://ke/x.i64/f", "--no-launch", ""])
+        result = runner.invoke(open_ida_link, ["--", "ida://malwares/x.i64/f", "--no-launch", ""])
         assert result.exit_code != 0
         assert "Got unexpected extra argument" in result.output
 

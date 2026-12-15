@@ -1,14 +1,12 @@
 """Shared helpers for resolving IDA instances and navigating to ida:// URIs.
 
 Centralises IDB name matching and the find-or-launch + navigate flow used
-by both the default and KE URL handlers.
+by the URL handlers.
 """
 
 from __future__ import annotations
 
-import os
 import sys
-from collections.abc import Callable
 from pathlib import Path
 
 import rich_click as click
@@ -33,19 +31,6 @@ def _strip_idb_extension(name: str) -> str:
     return name
 
 
-def _paths_match(instance_path: str, target: Path) -> bool:
-    """Exact-identity match: the instance's open IDB is *this* local file.
-
-    Resolved and case-normalized, so symlinked cache dirs and case-insensitive
-    filesystems (macOS, Windows) compare correctly. Any resolution error means
-    "not a match" — never a crash in the discovery loop.
-    """
-    try:
-        return os.path.normcase(str(Path(instance_path).resolve())) == os.path.normcase(str(target.resolve()))
-    except (OSError, ValueError):
-        return False
-
-
 def _idb_names_match(ida_idb_name: str, target_name: str) -> bool:
     """Check if IDA's IDB name matches the target name.
 
@@ -63,9 +48,6 @@ def resolve_and_navigate(
     no_launch: bool,
     timeout: float,
     skip_analysis: bool,
-    navigate: bool = True,
-    on_error: Callable[[str], None] | None = None,
-    require_path_match: bool = False,
 ) -> None:
     """Find a running IDA instance with *target_idb_name* or launch a new one, then navigate.
 
@@ -77,14 +59,6 @@ def resolve_and_navigate(
         no_launch: When *True*, refuse to launch IDA and abort if no match.
         timeout: Launch timeout in seconds.
         skip_analysis: Skip waiting for auto-analysis after launch.
-        navigate: Whether to send ``open_ida_link`` after resolving.
-        on_error: Optional callback invoked with an error message string on
-            launch failure (e.g. KE shows a native error dialog).
-        require_path_match: Match running instances by exact resolved *idb_path*
-            equality instead of by IDB basename. The KE handler sets this: a corpus
-            routinely holds two databases under one filename, and a basename match
-            routed navigation into the same-named twin the analyst already had open
-            instead of launching the downloaded one. Requires *idb_path*.
     """
     _print(f"[dim]Looking for IDA instance with '{target_idb_name}'...[/dim]")
 
@@ -98,11 +72,7 @@ def resolve_and_navigate(
         if info and info.has_idb:
             if info.idb_name:
                 all_idbs.append(info.idb_name)
-            if require_path_match:
-                if info.idb_path and idb_path is not None and _paths_match(info.idb_path, idb_path):
-                    matching_instance = info
-                    break
-            elif info.idb_name and _idb_names_match(info.idb_name, target_idb_name):
+            if info.idb_name and _idb_names_match(info.idb_name, target_idb_name):
                 matching_instance = info
                 break
 
@@ -149,8 +119,6 @@ def resolve_and_navigate(
             )
             if not result.success:
                 error_msg = f"Failed to launch IDA: {result.error_message}"
-                if on_error:
-                    on_error(error_msg)
                 console.print(f"[red]{error_msg}[/red]")
                 raise click.Abort()
             console.print(
@@ -171,23 +139,17 @@ def resolve_and_navigate(
 
         if not result.success or result.instance is None:
             error_msg = f"Failed to launch IDA: {result.error_message or 'Unknown error'}"
-            if on_error:
-                on_error(error_msg)
             console.print(f"[red]{error_msg}[/red]")
             raise click.Abort()
 
         matching_instance = result.instance
 
-    # 5. Navigate (if requested)
-    if navigate:
-        assert matching_instance is not None
-        _print(f"[dim]Sending command to IDA (PID {matching_instance.pid})...[/dim]")
-        success, message = IDAIPCClient.send_open_ida_link(matching_instance.socket_path, uri)
+    # 5. Navigate
+    _print(f"[dim]Sending command to IDA (PID {matching_instance.pid})...[/dim]")
+    success, message = IDAIPCClient.send_open_ida_link(matching_instance.socket_path, uri)
 
-        if success:
-            _print(f"[green]Navigated to: {uri}[/green]")
-        else:
-            console.print(f"[red]Error: {message}[/red]")
-            raise click.Abort()
+    if success:
+        _print(f"[green]Navigated to: {uri}[/green]")
     else:
-        console.print(f"[green]Opening {idb_path or target_idb_name} with IDA[/green]")
+        console.print(f"[red]Error: {message}[/red]")
+        raise click.Abort()
