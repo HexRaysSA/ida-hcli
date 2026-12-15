@@ -5,6 +5,11 @@
 ### Added
 - Answer "Log in now?" when a command finds an expired login, and the command continues after the login
 
+### Fixed
+- `hcli update` on a standalone installation no longer prints a second update notice after the update or when hcli is already current
+- `hcli share get` saves a shared file only inside the target directory, also when the file name from the portal contains `..`, a path separator, or a drive letter. hcli also confines file names from download URLs, the download cache, GitHub release assets, and the hcli self-update to their directories
+- The hcli standalone binary shows the update notice on each run while a newer release is available. Before, it showed the notice only on the run that checked for a new release, at most once in 24 hours
+
 ### Changed
 - Run `hcli ida set-default PATH` to select the IDA installation that hcli and idalib use
 - Run `hcli ida install --set-default` to select the new installation for every IDA edition
@@ -30,9 +35,6 @@
 ## [0.29.2] - 2026-12-08
 
 ### Fixed
-- `hcli update` on a standalone installation no longer prints a second update notice after the update or when hcli is already current
-- `hcli share get` saves a shared file only inside the target directory, also when the file name from the portal contains `..`, a path separator, or a drive letter. hcli also confines file names from download URLs, the download cache, GitHub release assets, and the hcli self-update to their directories
-- The hcli standalone binary shows the update notice on each run while a newer release is available. Before, it showed the notice only on the run that checked for a new release, at most once in 24 hours
 - hcli sends your API key only to the Hex-Rays API. Before, when a request such as a download by `hcli download`, `hcli share get`, or `hcli share list` was redirected to another host, such as the storage that serves the file, the `x-api-key` header went along with it, also on the request that checks whether a cached download is still current. Bearer tokens from `hcli login` were not affected
 
 ## [0.29.1] - 2026-12-04
