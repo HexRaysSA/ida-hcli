@@ -204,7 +204,8 @@ class AuthService:
             OSError: if hcli cannot write config.json.
         """
         if self._auth_config:
-            self._store.update_object(CONFIG_CREDENTIALS, self._merge_stored_credentials)
+            saved = self._store.update_object(CONFIG_CREDENTIALS, self._merge_stored_credentials)
+            self._use_saved_credentials(CredentialsConfig(**saved))
 
     def _merge_stored_credentials(self, stored: dict | None) -> dict:
         """Merge the changes of this process into the credentials that config.json holds now.
@@ -232,15 +233,17 @@ class AuthService:
             merged.default = self._auth_config.default
         if merged.default not in merged.credentials:
             merged.default = next(iter(merged.credentials), None)
+        return merged.model_dump()
 
-        self._auth_config = merged
-        self._loaded_config = merged.model_copy(deep=True)
+    def _use_saved_credentials(self, saved: CredentialsConfig) -> None:
+        """Continue with the credentials that config.json holds after a save."""
+        self._auth_config = saved
+        self._loaded_config = saved.model_copy(deep=True)
         # a command keeps its account, also when another process replaced the entry of the same name
         current = self._current_source
-        stored_current = merged.credentials.get(current.name) if current else None
+        stored_current = saved.credentials.get(current.name) if current else None
         if current and stored_current and _is_same_account(stored_current, current):
             self._current_source = stored_current
-        return merged.model_dump()
 
     def _load_current_credentials(self) -> None:
         """Load the current active credentials."""

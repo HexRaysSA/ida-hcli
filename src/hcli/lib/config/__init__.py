@@ -136,11 +136,13 @@ class ConfigStore:
         self._data[key] = value
         self._save_config()
 
-    def update_object(self, key: str, update: Callable[[Any], Any]):
-        """Set an object value computed by `update` from the value that config.json holds now."""
+    def update_object(self, key: str, update: Callable[[Any], T]) -> T:
+        """Set an object value computed by `update` from the value that config.json holds now, and return it."""
         self.reload()
-        self._data[key] = update(self._data.get(key))
+        value = update(self._data.get(key))
+        self._data[key] = value
         self._save_config()
+        return value
 
     def get_object(self, key: str, default: T | None = None) -> T | None:
         """Get object value from configuration."""
