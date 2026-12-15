@@ -120,9 +120,8 @@ class BackgroundUpdateChecker:
             if datetime.now(tz=timezone.utc) - last_check > self.check_interval:
                 return None
 
-            update_available = compare_versions(__version__, latest=cache_data.get("latest_version", __version__))
             latest = cache_data.get("latest_version")
-            if update_available:
+            if latest and compare_versions(__version__, latest=parse(latest)):
                 return self._format_update_message(__version__, latest)
 
         except Exception:
