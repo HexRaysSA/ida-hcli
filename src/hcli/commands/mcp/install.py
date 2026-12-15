@@ -118,6 +118,7 @@ _AGENT_DEFINITIONS = {
     "agy": AgentDefinition(name="Antigravity", supports_local=False),
     "pi": AgentDefinition(name="Pi", supports_local=True),
     "omp": AgentDefinition(name="Oh My Pi", supports_local=True),
+    "opencode": AgentDefinition(name="OpenCode", supports_local=False),
 }
 
 
@@ -322,6 +323,14 @@ def _install_agy(agent: Agent) -> None:
     _run_checked(agent, ["plugin", "install", "https://github.com/HexRaysSA/ida-mcp"])
 
 
+def _install_opencode(agent: Agent) -> None:
+    source = "github:HexRaysSA/ida-mcp#latest"
+    listing = _query_text(agent, ["plugin", "list"]) or ""
+    # Columns are ID, VERSION, SOURCE. Only update the configured release source.
+    installed = any(line.split()[-1:] == [source] for line in listing.splitlines())
+    _run_checked(agent, ["plugin", "update" if installed else "add", source])
+
+
 def _install_agent(agent: Agent, scope: Scope) -> None:
     if agent.command == "claude":
         _install_claude(agent, scope)
@@ -335,6 +344,8 @@ def _install_agent(agent: Agent, scope: Scope) -> None:
         _install_pi(agent, scope)
     elif agent.command == "omp":
         _install_omp(agent, scope)
+    elif agent.command == "opencode":
+        _install_opencode(agent)
     else:  # pragma: no cover - Agent instances are built from the fixed definitions above.
         raise click.ClickException(f"unsupported agent: {agent.name}")
 
@@ -383,7 +394,7 @@ def _install_ida_plugin(ctx: click.Context) -> None:
 @click.command()
 @click.pass_context
 def install(ctx: click.Context) -> None:
-    """Install IDA MCP for Claude, Codex, Copilot, Antigravity, Pi, or Oh My Pi."""
+    """Install IDA MCP for Claude, Codex, Copilot, Antigravity, Pi, Oh My Pi, or OpenCode."""
     _install_ida_plugin(ctx)
     _require_uv()
 
@@ -392,7 +403,7 @@ def install(ctx: click.Context) -> None:
         # The IDA-side plugin is installed either way, so an agent we cannot
         # drive is not a failure: hand over the configuration to apply by hand.
         stderr_console.print(
-            "[yellow]No supported agent command found on PATH (claude, codex, copilot, agy, pi, or omp).[/yellow]"
+            "[yellow]No supported agent command found on PATH (claude, codex, copilot, agy, pi, omp, or opencode).[/yellow]"
         )
         _print_mcp_json()
         return
@@ -433,3 +444,5 @@ def install(ctx: click.Context) -> None:
     _install_agent(selected, scope)
     scope_text = " in this repository" if scope == "local" else " for the current user"
     console.print(f"[green]Installed[/green] IDA MCP for [blue]{selected.name}[/blue]{scope_text}.")
+    if selected.command == "opencode":
+        console.print("Open an OpenCode session and run /ida check to verify.")

@@ -51,6 +51,7 @@ def make_fake_agent(
         "agy": ("Antigravity", False),
         "pi": ("Pi", True),
         "omp": ("Oh My Pi", True),
+        "opencode": ("OpenCode", False),
     }
     name, supports_local = names[command]
     return Agent(command, name, str(executable), supports_local), log_path
@@ -232,6 +233,15 @@ def test_omp_updates_existing_local_plugin(tmp_path: Path) -> None:
         ["plugin", "list", "--json", "--scope", "project"],
         ["plugin", "upgrade", "ida-mcp", "--scope", "project"],
     ]
+
+
+@pytest.mark.parametrize("installed", [False, True])
+def test_opencode_install_uses_github_release_branch(tmp_path: Path, installed: bool) -> None:
+    source = "github:HexRaysSA/ida-mcp#latest"
+    listing = f"ID       VERSION  SOURCE\nida-mcp  1.0.0    {source}\n" if installed else "No plugins found\n"
+    agent, log_path = make_fake_agent(tmp_path, "opencode", {("plugin", "list"): listing})
+    _install_agent(agent, "global")
+    assert read_commands(log_path) == [["plugin", "list"], ["plugin", "update" if installed else "add", source]]
 
 
 def test_ida_plugin_install_upgrades_when_already_installed(monkeypatch: pytest.MonkeyPatch) -> None:
