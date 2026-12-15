@@ -177,8 +177,6 @@ class AuthCommand(BaseCommand):
             )
             sys.exit(1)
 
-        asyncio.run(ensure_login())
-
         # Validate forced credentials exists
         if forced_credentials:
             current_source = auth_service.get_current_credentials()
@@ -192,6 +190,8 @@ class AuthCommand(BaseCommand):
                         f"No credentials available. Use '{get_hcli_display_command()} login' or '{get_hcli_display_command()} auth key install'."
                     )
                 sys.exit(1)
+
+        asyncio.run(ensure_login())
 
         # If auth type is forced, validate current auth matches
         if forced_auth_type:
