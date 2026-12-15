@@ -84,16 +84,11 @@ def test_resolve_current_ida_install_directory_rejects_cwd_relative_config(tmp_p
     assert resolve_current_ida_install_directory().path == tmp_path / "ida"
 
 
-def _make_fake_ida(ida_dir: Path) -> Path:
-    binary = get_ida_binary_path(ida_dir)
-    binary.parent.mkdir(parents=True)
-    binary.write_bytes(b"")
-    return ida_dir
-
-
 def test_set_default_keeps_unknown_keys_in_ida_config(tmp_path, monkeypatch):
     set_env_var(monkeypatch, "HCLI_IDAUSR", str(tmp_path / "idausr"))
-    ida_dir = _make_fake_ida(tmp_path / "ida")
+    ida_dir = tmp_path / "ida"
+    get_ida_binary_path(ida_dir).parent.mkdir(parents=True)
+    get_ida_binary_path(ida_dir).touch()
     config_path = tmp_path / "idausr" / "ida-config.json"
     config_path.parent.mkdir()
     paths: dict[str, object] = {"ida-install-dir": "", "unknown-key": True}

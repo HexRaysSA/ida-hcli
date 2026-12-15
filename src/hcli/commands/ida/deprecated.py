@@ -7,11 +7,7 @@ from hcli.lib.util.io import get_hcli_display_command
 
 
 def get_deprecated_instance_command(name: str) -> click.Command:
-    @click.command(
-        name=name,
-        hidden=True,
-        context_settings={"ignore_unknown_options": True, "allow_extra_args": True},
-    )
+    @click.command(name=name, hidden=True, context_settings={"ignore_unknown_options": True})
     @click.argument("args", nargs=-1, type=click.UNPROCESSED)
     def command(args: tuple[str, ...]) -> None:
         hcli = get_hcli_display_command()

@@ -923,23 +923,20 @@ def set_ida_config(config: IDAConfigJson):
 def set_ida_install_dir(install_dir: Path) -> str | None:
     """Write `install_dir` to `Paths.ida-install-dir` in $IDAUSR/ida-config.json.
 
-    Edits the JSON document directly, without model validation, so that the
-    change succeeds even when other parts of the file do not validate, and all
-    other keys stay as they are.
+    Edits the JSON document without model validation, so that the edit works
+    even when other parts of the file do not validate. The edit keeps all
+    other keys.
 
     Returns:
         The previous value of `ida-install-dir`, or None when it was not set.
     """
     config_path = get_ida_config_path()
-    doc: dict[str, Any] = {}
-    if config_path.exists():
-        doc = json.loads(config_path.read_text(encoding="utf-8"))
-    else:
-        config_path.parent.mkdir(parents=True, exist_ok=True)
+    doc: dict[str, Any] = json.loads(config_path.read_text(encoding="utf-8")) if config_path.exists() else {}
 
     paths = doc.setdefault("Paths", {})
     previous = paths.get("ida-install-dir") or None
     paths["ida-install-dir"] = str(install_dir.absolute())
+    config_path.parent.mkdir(parents=True, exist_ok=True)
     _ = config_path.write_text(json.dumps(doc), encoding="utf-8")
     return previous
 
