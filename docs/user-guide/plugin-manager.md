@@ -43,7 +43,7 @@ Legacy plugins are old, single-file plugins.
 They aren't managed by HCLI. Try finding an updated version in the plugin repository.
 ```
 
-HCLI installs the newest plugin version that supports your platform, your IDA version, and IDA's Python. When no version supports them, the install stops and gives the reason. Versions with the same reason are shown together:
+HCLI reads your IDA version and IDA's Python from the default IDA installation, which you select with `hcli ida set-default PATH` (see [Selecting an installation](installing-ida.md#selecting-an-installation) and [How HCLI Finds IDA](../reference/ida-detection.md)). HCLI installs the newest plugin version that supports your platform, your IDA version, and IDA's Python. When no version supports them, the install stops and gives the reason. Versions with the same reason are shown together:
 
 ```console
 ❯ hcli plugin install ida-mcp@https://github.com/HexRaysSA/ida-mcp

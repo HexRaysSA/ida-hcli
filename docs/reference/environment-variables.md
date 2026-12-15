@@ -79,7 +79,7 @@ The following environment variables can be used to override system/version/confi
 | HCLI_CURRENT_IDA_VERSION     | auto-detected                                | Override IDA version (e.g., "9.1", "9.2")                     |
 | HCLI_CURRENT_IDA_PYTHON_EXE  | auto-detected                                | Override Python executable path for IDA Pro                   |
 
-In particular, if you haven't registered a default IDA installation, such as with:
+In particular, if you haven't set a default IDA installation, such as with:
 - `hcli ida install ... --set-default`, or
 - `hcli ida set-default /path/to/ida`
 
