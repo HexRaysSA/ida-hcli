@@ -118,7 +118,7 @@ In interactive mode, you can:
 1. Select multiple files using checkboxes
 2. Choose an action:
    - **Delete selected files**: Remove files with confirmation
-   - **Download selected files**: Batch download to a directory, with a confirmation prompt before each existing file is overwritten
+   - **Download selected files**: Batch download to a directory, with confirmation before each overwrite
 
 ### Delete Shared Files
 

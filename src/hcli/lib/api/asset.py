@@ -268,10 +268,11 @@ async def download_shared_file(
     *,
     trust_filename: bool = False,
 ) -> str:
-    """Download a shared file to ``target_dir``, overwriting a file of the same name.
+    """Download a shared file into ``target_dir`` and overwrite a file with the same name.
 
     Shares are user files. Two shares can have the same name and size, and the
-    download cache knows a file only by name and size, so shares never use it.
+    download cache identifies a file only by its name and size, so shares do not
+    use the cache.
     """
     return await client.download_file(
         url,
