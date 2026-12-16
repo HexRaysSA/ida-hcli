@@ -13,6 +13,7 @@ from pathlib import Path
 import pytest
 from click.testing import CliRunner
 from fixtures import *
+from test_plugin_bundle_commands import HOST, _make_plugin_zip
 
 from hcli.commands.plugin import plugin as plugin_group
 from hcli.env import ENV
@@ -638,3 +639,46 @@ def test_offline_bundle_create_without_find_links_is_refused(virtual_ida_environ
     assert result.exit_code != 0
     assert "--offline requires --pip-find-links or a plugin bundle repository" in result.output
     assert not (tmp_path / "out.zip").exists()
+
+
+# --- CLI integration: archive install when the name is ambiguous across repositories ---
+
+
+def _add_fs_repo(runner: CliRunner, tmp_path: Path, name: str, archives: dict[str, bytes]) -> None:
+    d = tmp_path / name
+    d.mkdir()
+    for filename, data in archives.items():
+        (d / filename).write_bytes(data)
+    result = _invoke(runner, "repo", "add", name, d.as_uri())
+    assert result.exit_code == 0, result.output
+
+
+def test_install_archive_whose_name_is_listed_under_two_hosts(
+    virtual_ida_environment_with_venv, block_network, tmp_path
+):
+    """The archive's own host picks the bundle that serves it, despite a same-named plugin elsewhere."""
+    bundle_dir = _write_bundle_dir_with_python_dependency(tmp_path)
+    runner = CliRunner(mix_stderr=False)
+    assert _invoke(runner, "repo", "add", "offline", bundle_dir.as_uri()).exit_code == 0
+    _add_fs_repo(runner, tmp_path, "other", {"offdep.zip": _make_plugin_zip("offdep", "1.0.0", host=HOST)})
+
+    result = _invoke(runner, "--offline", "install", str(bundle_dir / "plugins" / "offdep-1.0.0.zip"))
+
+    assert result.exit_code == 0, result.output + result.stderr
+    assert ("offdep", "1.0.0") in [(r.name, r.version) for r in get_installed_plugin_records()]
+    assert _is_installed_in_venv("offline-only-pkg")
+
+
+def test_install_archive_listed_by_two_repositories(virtual_ida_environment, block_network, tmp_path):
+    """One plugin served by two repositories cannot pick a bundle, but must still install from the archive."""
+    runner = CliRunner(mix_stderr=False)
+    zip_data = _make_plugin_zip("dup", "1.0.0", host="https://github.com/a/dup")
+    _add_fs_repo(runner, tmp_path, "first", {"dup.zip": zip_data})
+    _add_fs_repo(runner, tmp_path, "second", {"dup.zip": zip_data})
+    archive = tmp_path / "dup-1.0.0.zip"
+    archive.write_bytes(zip_data)
+
+    result = _invoke(runner, "install", str(archive))
+
+    assert result.exit_code == 0, result.output + result.stderr
+    assert ("dup", "1.0.0") in [(r.name, r.version) for r in get_installed_plugin_records()]

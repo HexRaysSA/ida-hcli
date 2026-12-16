@@ -460,7 +460,9 @@ def install_plugin(
         if source_repo is None and plugin_repo_obj is not None:
             source_repo = ScopedPluginRepo(ctx.obj.get("plugin_repos") or plugin_repo_obj)
 
-        with resolve_bundle_install_context(plugin_repo_obj, install_ctx, plugin_name) as effective_ctx:
+        with resolve_bundle_install_context(
+            plugin_repo_obj, install_ctx, plugin_name, host=metadata.plugin.host
+        ) as effective_ctx:
             if is_upgrade:
                 assert buf is not None
                 with rich.status.Status("upgrading plugin", console=stderr_console):

@@ -9,6 +9,7 @@
 ### Fixed
 - `hcli share get` and `hcli share list` save the requested share, also when another share has the same name and size
 - Keep the existing local file when a download fails
+- `hcli plugin install` from a URL, `.zip` file, or directory no longer fails with "ambiguous plugin reference" when a repository lists another plugin with the same name
 
 ## [0.30.0] - 2026-12-15
 
