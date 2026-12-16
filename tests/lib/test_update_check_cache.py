@@ -50,13 +50,14 @@ def test_fresh_cached_version_not_newer_gives_no_notice(tmp_path: Path, cached: 
     assert get_update_notice_from_cache(tmp_path) is None
 
 
-def test_cached_notice_compares_the_version_that_a_wrapper_binary_sets(tmp_path: Path):
-    # A wrapper binary sets HCLI_VERSION to its own version, not the hcli package version.
+def test_fresh_cached_newer_version_gives_update_notice_for_hcli_version_override(tmp_path: Path):
+    BackgroundUpdateChecker(tmp_path)._save_cache(Version("0.2.0"))
+    # ENV reads HCLI_VERSION when hcli is imported, so the check runs in a new interpreter.
     script = (
-        "import sys; from pathlib import Path; from packaging.version import Version; "
+        "import sys; from pathlib import Path; "
         "from hcli.lib.update.version import BackgroundUpdateChecker; "
-        "root = Path(sys.argv[1]); BackgroundUpdateChecker(root)._save_cache(Version('0.2.0')); "
-        "checker = BackgroundUpdateChecker(root); checker.start_check(); print(checker.get_result(timeout=0))"
+        "checker = BackgroundUpdateChecker(Path(sys.argv[1])); checker.start_check(); "
+        "print(checker.get_result(timeout=0))"
     )
     result = subprocess.run(
         [sys.executable, "-c", script, str(tmp_path)],
