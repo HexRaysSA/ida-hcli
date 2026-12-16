@@ -1,5 +1,15 @@
 # Changelog
 
+## unreleased
+
+### Changed
+- Answer "Overwrite existing file?" in `hcli share list` before it replaces a local file
+- Save a shared or downloaded file whose name starts with a dot as `_<name>`
+
+### Fixed
+- `hcli share get` and `hcli share list` save the requested share, also when another share has the same name and size
+- Keep the existing local file when a download fails
+
 ## [0.30.0] - 2026-12-15
 
 ### Added
