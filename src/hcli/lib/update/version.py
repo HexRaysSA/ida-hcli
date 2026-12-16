@@ -12,7 +12,6 @@ from pathlib import Path
 from packaging.version import Version, parse
 from semantic_version import SimpleSpec
 
-from hcli import __version__
 from hcli.env import ENV
 from hcli.lib.update.release import GitHubRepo, get_compatible_version
 from hcli.lib.util.cache import UPDATE_CACHE_KEY
@@ -90,7 +89,7 @@ class BackgroundUpdateChecker:
         except Exception:
             return True
 
-    def _save_cache(self, latest_version: Version | None, update_available: bool) -> None:
+    def _save_cache(self, latest_version: Version | None) -> None:
         """Save check results to cache."""
         if not self.cache_enabled:
             return
@@ -121,8 +120,8 @@ class BackgroundUpdateChecker:
                 return None
 
             latest = cache_data.get("latest_version")
-            if latest and compare_versions(__version__, latest=parse(latest)):
-                return self._format_update_message(__version__, latest)
+            if latest and compare_versions(ENV.HCLI_VERSION, latest=parse(latest)):
+                return self._format_update_message(ENV.HCLI_VERSION, latest)
 
         except Exception:
             pass
@@ -138,11 +137,11 @@ class BackgroundUpdateChecker:
             )
 
             if latest_version is None:
-                self._save_cache(None, False)
+                self._save_cache(None)
                 self.result = self._format_no_update_message(current_version, str(latest_version))
                 return
 
-            self._save_cache(latest_version, True)
+            self._save_cache(latest_version)
 
             self.result = self._format_update_message(current_version, str(latest_version))
 

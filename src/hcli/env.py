@@ -59,6 +59,8 @@ class ENV:
     )
     HCLI_SUPABASE_URL: str = os.getenv("HCLI_SUPABASE_URL", "https://auth.hex-rays.com")
 
+    # The product version for --version, the config stamp and update checks. A binary
+    # that wraps hcli under its own name and releases sets its own version here.
     HCLI_VERSION: str = os.getenv("HCLI_VERSION", __version__)
     HCLI_BINARY_NAME: str = os.getenv("HCLI_BINARY_NAME", "hcli")
     # Namespace used for the stored auth keys (credentials, login.email). Defaults
