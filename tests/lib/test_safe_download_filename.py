@@ -195,10 +195,9 @@ def test_download_file_trusted_output_name_is_not_rewritten(tmp_path: Path) -> N
     assert saved == (dest / "renamed-file.idb").resolve()
     assert saved.read_bytes() == PAYLOAD
 
-    # A colon is illegal in a server-supplied name, but it is a legal POSIX name
-    # when the user asked for it explicitly.
-    explicit = Path(_download(_client(), dest, target_filename="notes: final.idb", trust_filename=True, cache=False))
-    assert explicit.name == "notes: final.idb"
+    # A server-supplied name loses its leading dot, but the user may ask for one.
+    explicit = Path(_download(_client(), dest, target_filename=".notes.idb", trust_filename=True, cache=False))
+    assert explicit.name == ".notes.idb"
     assert explicit.read_bytes() == PAYLOAD
 
 
