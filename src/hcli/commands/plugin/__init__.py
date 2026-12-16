@@ -20,6 +20,7 @@ from hcli.lib.console import console, stderr_console
 from hcli.lib.ida import get_default_plugin_repository_name, get_ida_config, get_plugin_repositories
 from hcli.lib.ida.plugin.bundle import bundle_dependency_source
 from hcli.lib.ida.plugin.context import InstallContext, InstallOptions
+from hcli.lib.ida.plugin.exceptions import AmbiguousPluginReferenceError
 from hcli.lib.ida.plugin.reference import PluginReference
 from hcli.lib.ida.plugin.repo.aggregate import AggregatePluginRepo
 from hcli.lib.ida.plugin.repo.bundle import PluginBundleRepo, is_plugin_bundle
@@ -300,7 +301,8 @@ def resolve_bundle_install_context(
     if isinstance(plugin_repo, AggregatePluginRepo):
         try:
             plugin_obj = plugin_repo.get_plugin_by_name(plugin_name, host=host)
-        except KeyError:
+        except (KeyError, AmbiguousPluginReferenceError):
+            # The source is already chosen; when no single repository owns it, there is just no bundle to use.
             validate_offline_sources(install_ctx.options.pip_options)
             yield install_ctx
             return
