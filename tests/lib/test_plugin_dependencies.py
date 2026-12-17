@@ -12,7 +12,7 @@ from collections.abc import Generator
 from pathlib import Path
 
 import pytest
-from click.testing import CliRunner
+from click.testing import CliRunner, Result
 from fixtures import *
 from fixtures import make_test_install_context
 from pydantic import ValidationError
@@ -889,7 +889,7 @@ def test_cross_repo_transitive_dep_resolves(virtual_ida_environment):
 # ---------------------------------------------------------------------------
 
 
-def _lint_with_repo(tmp_path: Path, deps: list[str | dict], archives: dict[str, bytes]):
+def _lint_with_repo(tmp_path: Path, deps: list[str | dict], archives: dict[str, bytes]) -> tuple[Result, str]:
     plugin_dir = tmp_path / "my-pack"
     plugin_dir.mkdir()
     (plugin_dir / "ida-plugin.json").write_text(json.dumps(_make_plugin_metadata("my-pack", "1.0.0", deps=deps)))
