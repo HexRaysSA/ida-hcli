@@ -3,6 +3,8 @@
 ## unreleased
 
 ### Changed
+- Run `hcli plugin lint` to get the `name@host` form of each bare plugin dependency, also for plugins on GitHub
+- `hcli plugin lint` fails when a bare plugin dependency matches plugins from more than one host
 - Answer "Overwrite existing file?" in `hcli share list` before it replaces a local file
 - Save a shared or downloaded file whose name starts with a dot as `_<name>`
 
