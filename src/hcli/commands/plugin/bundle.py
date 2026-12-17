@@ -40,7 +40,6 @@ from hcli.lib.ida.plugin.components import find_root_manifest_in_archive
 from hcli.lib.ida.plugin.exceptions import AmbiguousPluginReferenceError
 from hcli.lib.ida.plugin.reference import format_qualified_plugin_reference, parse_plugin_reference
 from hcli.lib.ida.plugin.repo import BasePluginRepo, PluginArchiveIndex, get_plugin_by_name
-from hcli.lib.ida.plugin.repo.aggregate import AggregatePluginRepo
 from hcli.lib.ida.plugin.repo.bundle import (
     PluginBundleRepo,
     is_plugin_bundle,
@@ -57,7 +56,7 @@ from hcli.lib.ida.plugin.resolve import (
 from hcli.lib.ida.python import PIP_OPTIONS_DEFAULT, PipOptions
 from hcli.lib.venv import PARENT_PYTHON_ENV_VARS
 
-from ._choose import choose_plugin_reference, get_plugin_choices
+from ._choose import choose_plugin_reference, get_plugin_choices, get_repo_plugin_choices
 
 logger = logging.getLogger(__name__)
 
@@ -431,21 +430,17 @@ def _choose_root_hosts(
     if not specs:
         return {}
 
-    aggregate = plugin_repo if isinstance(plugin_repo, AggregatePluginRepo) else None
-    listed = [(plugin, aggregate.repo_of(plugin) if aggregate else None) for plugin in plugin_repo.get_plugins()]
-    default_repo = ctx.obj.get("default_plugin_repo") if aggregate else None
-    repositories = list(aggregate.repositories) if aggregate else []
-    merged = ScopedPluginRepo(plugin_repo).get_plugins()
-
+    # Plugins with the same name and host in several repositories are one plugin, so they are not ambiguous.
+    plugins = ScopedPluginRepo(plugin_repo).get_plugins()
     hosts: dict[str, str] = {}
     for spec, ref in specs:
         try:
-            get_plugin_by_name(merged, ref.name)
+            get_plugin_by_name(plugins, ref.name)
         except KeyError:
             continue
         except AmbiguousPluginReferenceError as e:
             candidates = AmbiguousPluginReferenceError(ref.name, e.candidates, ref.version_spec).candidate_refs
-            choices = get_plugin_choices(candidates, listed, default_repo, repositories)
+            choices = get_repo_plugin_choices(candidates, plugin_repo, ctx.obj.get("default_plugin_repo"))
             hosts[spec] = choose_plugin_reference(ref.name, choices).host or ""
     return hosts
 

@@ -1,4 +1,4 @@
-"""Interactive choice between the plugins that an ambiguous plugin name matches."""
+"""Choice between the plugins that an ambiguous plugin name matches."""
 
 from __future__ import annotations
 
@@ -8,9 +8,15 @@ from dataclasses import dataclass
 import questionary
 
 from hcli.lib.console import console
+from hcli.lib.constants import cli
 from hcli.lib.ida.plugin import parse_plugin_version
 from hcli.lib.ida.plugin.reference import PluginReference, format_qualified_plugin_reference, normalize_plugin_host
-from hcli.lib.ida.plugin.repo import Plugin, get_latest_plugin_metadata
+from hcli.lib.ida.plugin.repo import BasePluginRepo, Plugin, get_latest_plugin_metadata
+from hcli.lib.ida.plugin.repo.aggregate import AggregatePluginRepo
+from hcli.lib.ida.plugin.resolve import AmbiguousRequirementError
+from hcli.lib.util.io import get_hcli_display_command
+
+from ._listing import format_install_reference
 
 DESCRIPTION_WIDTH = 60
 
@@ -38,10 +44,6 @@ def get_repo_rank(repo: str | None, default_repo: str | None, repositories: Sequ
     if repo is not None and repo in repositories:
         return 1 + list(repositories).index(repo)
     return 1 + len(repositories)
-
-
-def get_choice_sort_key(choice: PluginChoice, default_repo: str | None, repositories: Sequence[str]) -> tuple[int, str]:
-    return get_repo_rank(choice.repo, default_repo, repositories), normalize_plugin_host(choice.reference.host or "")
 
 
 def get_plugin_choices(
@@ -83,7 +85,27 @@ def get_plugin_choices(
             version=metadata.plugin.version,
             description=metadata.plugin.description,
         )
-    return sorted(choices.values(), key=lambda choice: get_choice_sort_key(choice, default_repo, repositories))
+    return sorted(
+        choices.values(),
+        key=lambda choice: (
+            get_repo_rank(choice.repo, default_repo, repositories),
+            normalize_plugin_host(choice.reference.host or ""),
+        ),
+    )
+
+
+def get_repo_plugin_choices(
+    candidates: Sequence[PluginReference], plugin_repo: BasePluginRepo, default_repo: str | None
+) -> list[PluginChoice]:
+    """Describe each candidate with the plugins that a repository lists, in the order that the chooser shows them.
+
+    Only an `AggregatePluginRepo` knows the configured repository of each plugin. The choices of another
+    repository have no repository and are sorted by host.
+    """
+    if isinstance(plugin_repo, AggregatePluginRepo):
+        plugins = [(plugin, plugin_repo.repo_of(plugin)) for plugin in plugin_repo.get_plugins()]
+        return get_plugin_choices(candidates, plugins, default_repo, list(plugin_repo.repositories))
+    return get_plugin_choices(candidates, [(plugin, None) for plugin in plugin_repo.get_plugins()])
 
 
 def render_plugin_choice(choice: PluginChoice) -> str:
@@ -112,6 +134,7 @@ def choose_plugin_reference(name: str, choices: Sequence[PluginChoice]) -> Plugi
     question = questionary.select(
         f"'{name}' matches {len(choices)} plugins. Which one?",
         choices=[questionary.Choice(title=render_plugin_choice(choice), value=choice.reference) for choice in choices],
+        style=cli.SELECT_STYLE,
     )
     try:
         reference: PluginReference = question.unsafe_ask()
@@ -120,3 +143,22 @@ def choose_plugin_reference(name: str, choices: Sequence[PluginChoice]) -> Plugi
         raise SystemExit(0)
     console.print(f"using {format_qualified_plugin_reference(reference)}", highlight=False)
     return reference
+
+
+def render_ambiguous_dependency_error(
+    error: AmbiguousRequirementError, plugin_repo: BasePluginRepo, default_repo: str | None
+) -> None:
+    """Print the error and an install command for each candidate.
+
+    An installed plugin satisfies a dependency on its name, so the user can install one candidate and try again.
+    A candidate outside the default repository gets the `repo/` prefix, because `plugin install` looks for a
+    name without a prefix only in the default repository.
+    """
+    candidates = [PluginReference(name=name, version_spec="", host=host) for name, host in error.candidates]
+    console.print(f"[red]Error[/red]: {error}")
+    console.print("To use one of them, install it first, then try again:")
+    for choice in get_repo_plugin_choices(candidates, plugin_repo, default_repo):
+        reference = format_install_reference(
+            f"{choice.reference.name}@{choice.reference.host}", choice.repo, default_repo
+        )
+        console.print(f"  {get_hcli_display_command()} plugin install {reference}", highlight=False)

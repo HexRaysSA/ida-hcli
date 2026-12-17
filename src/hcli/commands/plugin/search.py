@@ -49,7 +49,7 @@ from hcli.lib.ida.plugin.repo import (
 from hcli.lib.ida.plugin.repo.aggregate import AggregatePluginRepo
 from hcli.lib.ida.plugin.repo.scoped import ScopedPluginRepo
 
-from ._choose import get_plugin_choices
+from ._choose import get_plugin_choices, get_repo_rank
 from ._listing import format_install_reference, get_repository_group_sort_key, render_plugin_label
 
 logger = logging.getLogger(__name__)
@@ -552,13 +552,19 @@ def render_ambiguous_query_text(
     return found
 
 
-def get_merged_plugins(aggregate: AggregatePluginRepo) -> tuple[list[Plugin], Callable[[Plugin], str | None]]:
+def get_merged_plugins(
+    aggregate: AggregatePluginRepo, default_repo: str | None
+) -> tuple[list[Plugin], Callable[[Plugin], str | None]]:
     """The plugins of all repositories with one entry for each name and host, and the repository of each entry.
 
-    An entry that several repositories list takes the first of them in the configured order.
+    An entry that several repositories list takes the default repository, else the first of them in the configured
+    order, as the chooser does.
     """
+    repositories = list(aggregate.repositories)
     repos: dict[tuple[str, str], str | None] = {}
-    for plugin in aggregate.get_plugins():
+    for plugin in sorted(
+        aggregate.get_plugins(), key=lambda p: get_repo_rank(aggregate.repo_of(p), default_repo, repositories)
+    ):
         repos.setdefault((plugin.name.lower(), normalize_plugin_host(plugin.host)), aggregate.repo_of(plugin))
     return ScopedPluginRepo(aggregate).get_plugins(), lambda plugin: repos.get(
         (plugin.name.lower(), normalize_plugin_host(plugin.host))
@@ -760,7 +766,7 @@ def search_plugins(ctx, query: str | None = None, json_output: bool = False) -> 
             return
 
         if aggregate is not None:
-            plugins, repo_of = get_merged_plugins(aggregate)
+            plugins, repo_of = get_merged_plugins(aggregate, default_repo)
 
         try:
             result = collect_plugin_query_result(

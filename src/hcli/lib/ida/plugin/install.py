@@ -1228,6 +1228,9 @@ def apply_install(
     and loose dependency installation. ``settings`` maps target name to
     key-value pairs: ``None`` for the root plugin, component/dependency names
     for the rest.
+
+    Raises:
+        AmbiguousRequirementError: if a dependency name matches plugins from several hosts. Nothing is written.
     """
     from hcli.lib.ida.plugin.settings import apply_resolved_settings
 
@@ -1288,6 +1291,9 @@ def apply_install(
                     reason=f"settings validation failed for component '{comp_name}'",
                 )
 
+    except AmbiguousRequirementError:
+        # The caller knows the configured repositories, and so can print an install command for each candidate.
+        raise
     except Exception as e:
         logger.debug("apply_install failed: %s", e, exc_info=True)
         if files_written:
@@ -1299,7 +1305,7 @@ def apply_install(
             plugin=plugin_name,
             version=version,
             status=InstallStatus.FAILED,
-            reason=_render_failure_reason(e),
+            reason=str(e),
         )
 
     dep_results, required_failure = _install_loose_dependencies(expanded, plugin_repo, ctx, named or None, plan)
@@ -1336,6 +1342,9 @@ def apply_upgrade(
 
     Orchestrates: validation, Python dependencies, file upgrade with rollback,
     settings, and loose dependency installation.
+
+    Raises:
+        AmbiguousRequirementError: if a dependency name matches plugins from several hosts. Nothing is written.
     """
     from hcli.lib.ida.plugin.settings import apply_resolved_settings
 
@@ -1361,13 +1370,15 @@ def apply_upgrade(
 
         old_templates = read_config_templates_before_change(destination_path)
         apply_upgrade_with_rollback(zip_data, metadata_path.parent, destination_path, metadata.plugin.name)
+    except AmbiguousRequirementError:
+        raise
     except Exception as e:
         logger.debug("apply_upgrade failed: %s", e, exc_info=True)
         return InstallResult(
             plugin=plugin_name,
             version=version,
             status=InstallStatus.FAILED,
-            reason=_render_failure_reason(e),
+            reason=str(e),
         )
 
     upgrade_config_templates_or_warn(old_templates, destination_path, metadata.plugin.name)
@@ -1429,12 +1440,6 @@ def get_metadata_with_components(
         return metadata
     plugin = metadata.plugin.model_copy(update={"components": list(component_metadatas.values())})
     return metadata.model_copy(update={"plugin": plugin})
-
-
-def _render_failure_reason(e: Exception) -> str:
-    if isinstance(e, AmbiguousRequirementError):
-        return f"{e}\n{e.render_install_hint()}"
-    return str(e)
 
 
 def _plan_loose_dependencies(
