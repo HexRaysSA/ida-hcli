@@ -11,6 +11,7 @@ from fixtures import PLUGINS_DIR
 
 from hcli.commands.plugin import plugin as plugin_group
 from hcli.lib.ida.plugin.exceptions import AmbiguousPluginReferenceError
+from hcli.lib.ida.plugin.install import get_installed_plugin_records
 from hcli.lib.ida.plugin.repo import PluginArchiveIndex, get_plugin_by_name
 
 
@@ -172,26 +173,14 @@ def _build_colliding_repo_dir(tmp_path: Path) -> Path:
 
 
 @pytest.mark.parametrize(
-    "query,hints,absent",
+    "query,hints",
     [
-        (
-            "shared",
-            ["shared@https://github.com/org-a/shared", "shared@https://github.com/org-b/shared"],
-            [],
-        ),
-        (
-            "shared>=1.0.0",
-            ["shared@https://github.com/org-a/shared", "shared@https://github.com/org-b/shared"],
-            [],
-        ),
-        (
-            "shared==1.0.0",
-            ["shared==1.0.0@https://github.com/org-a/shared"],
-            ["shared==1.0.0@https://github.com/org-b/shared"],
-        ),
+        ("shared", ["shared@https://github.com/org-a/shared", "shared@https://github.com/org-b/shared"]),
+        ("shared>=1.0.0", ["shared@https://github.com/org-a/shared", "shared@https://github.com/org-b/shared"]),
+        ("shared==1.0.0", ["shared==1.0.0@https://github.com/org-a/shared"]),
     ],
 )
-def test_search_ambiguous_name_shows_each_plugin(tmp_path, virtual_ida_environment, query, hints, absent):
+def test_search_ambiguous_name_shows_each_plugin(tmp_path, virtual_ida_environment, query, hints):
     """`plugin search <bare-name>` shows each plugin with the name, and a qualified install hint for each."""
     repo_dir = _build_colliding_repo_dir(tmp_path)
 
@@ -205,16 +194,12 @@ def test_search_ambiguous_name_shows_each_plugin(tmp_path, virtual_ida_environme
         if "install with: hcli plugin install " in line
     ]
     assert install_hints == hints
-    for hint in absent:
-        assert hint not in result.output
     assert "shared@https://github.com/org-a/shared" in result.output
     assert "shared@https://github.com/org-b/shared" in result.output
 
 
 def test_search_ambiguous_name_hint_installs_that_plugin(tmp_path, virtual_ida_environment):
     """The install hint under each plugin of an ambiguous name installs that plugin."""
-    from hcli.lib.ida.plugin.install import get_installed_plugin_records
-
     repo_dir = _build_colliding_repo_dir(tmp_path)
 
     runner = CliRunner(mix_stderr=False)
@@ -263,8 +248,6 @@ def test_search_qualified_exact_name_resolves(tmp_path, virtual_ida_environment)
 )
 def test_search_install_hint_installs_colliding_plugin(tmp_path, virtual_ida_environment, query):
     """The install hint for a colliding name is a command that installs the plugin search showed."""
-    from hcli.lib.ida.plugin.install import get_installed_plugin_records
-
     repo_dir = _build_colliding_repo_dir(tmp_path)
 
     runner = CliRunner(mix_stderr=False)
