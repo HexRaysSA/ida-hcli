@@ -62,7 +62,7 @@ from hcli.lib.ida.plugin.settings import get_settings_to_prompt, has_setting_in_
 from hcli.lib.ida.python import PIP_OPTIONS_DEFAULT, PipOptions
 from hcli.lib.util.io import get_hcli_display_command
 
-from ._choose import choose_plugin_reference, get_plugin_choices
+from ._choose import choose_plugin_reference, get_plugin_choices, render_ambiguous_dependency_error
 from ._prompt import prompt_plugin_settings
 
 logger = logging.getLogger(__name__)
@@ -522,8 +522,7 @@ def install_plugin(
 
     except AmbiguousRequirementError as e:
         logger.debug("error: %s", e, exc_info=True)
-        console.print(f"[red]Error[/red]: {e}")
-        console.print(e.render_install_hint(), highlight=False)
+        render_ambiguous_dependency_error(e, ctx.obj["plugin_repo"], ctx.obj.get("default_plugin_repo"))
         raise click.Abort()
 
     except InstalledPluginNameConflictError as e:

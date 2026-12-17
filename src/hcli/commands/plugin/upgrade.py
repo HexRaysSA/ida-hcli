@@ -32,6 +32,7 @@ from hcli.lib.ida.plugin.resolve import (
 )
 from hcli.lib.ida.python import PIP_OPTIONS_DEFAULT, PipOptions
 
+from ._choose import render_ambiguous_dependency_error
 from .install import render_install_result
 
 logger = logging.getLogger(__name__)
@@ -182,8 +183,7 @@ def upgrade_plugin(ctx, plugin: str, no_build_isolation: bool) -> None:
 
     except AmbiguousRequirementError as e:
         logger.debug("error: %s", e, exc_info=True)
-        console.print(f"[red]Error[/red]: {e}")
-        console.print(e.render_install_hint(), highlight=False)
+        render_ambiguous_dependency_error(e, ctx.obj["plugin_repo"], ctx.obj.get("default_plugin_repo"))
         raise click.Abort()
 
     except click.Abort:

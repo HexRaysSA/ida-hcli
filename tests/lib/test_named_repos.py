@@ -5,6 +5,7 @@ from __future__ import annotations
 import io
 import json
 import os
+import re
 import shutil
 import subprocess
 import zipfile
@@ -694,10 +695,45 @@ def test_search_name_listed_by_two_repositories_is_one_plugin(virtual_ida_enviro
     _add_fs_repo(
         runner, tmp_path, "second", {"dup.zip": _make_plugin_zip("dup", "2.0.0", host="https://github.com/a/dup")}
     )
+    assert _invoke(runner, "repo", "set-default", "second").exit_code == 0
 
     result = _invoke(runner, "search", query)
 
     assert result.exit_code == 0, result.output + result.stderr
-    assert "matches" not in result.output
     assert "1.0.0" in result.output
     assert "2.0.0" in result.output
+    assert re.findall(r"install with: hcli plugin install (\S+)", result.output) == ["dup"]
+
+
+def test_install_ambiguous_dependency_hint_names_the_repository_of_each_candidate(
+    virtual_ida_environment, block_network, tmp_path
+):
+    """The install command for a candidate outside the default repository installs it from its repository."""
+    runner = CliRunner(mix_stderr=False)
+    _add_fs_repo(
+        runner,
+        tmp_path,
+        "main",
+        {
+            "a.zip": _make_plugin_zip("a", "1.0.0", deps=["b"]),
+            "b-one.zip": _make_plugin_zip("b", "1.0.0", host="https://github.com/one/b"),
+        },
+    )
+    _add_fs_repo(
+        runner, tmp_path, "extra", {"b-two.zip": _make_plugin_zip("b", "1.0.0", host="https://github.com/two/b")}
+    )
+    assert _invoke(runner, "repo", "set-default", "main").exit_code == 0
+
+    result = _invoke(runner, "install", "a")
+
+    assert result.exit_code != 0
+    hints = re.findall(r"plugin install (\S+@\S+)", result.output)
+    assert hints == ["b@https://github.com/one/b", "extra/b@https://github.com/two/b"]
+
+    assert _invoke(runner, "install", hints[1]).exit_code == 0
+    result = _invoke(runner, "install", "a")
+    assert result.exit_code == 0, result.output + result.stderr
+    assert {r.name: r.host for r in get_installed_plugin_records()} == {
+        "a": HOST,
+        "b": "https://github.com/two/b",
+    }
