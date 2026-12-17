@@ -171,18 +171,72 @@ def _build_colliding_repo_dir(tmp_path: Path) -> Path:
     return repo_dir
 
 
-@pytest.mark.parametrize("version_spec", ["", "==1.0.0", ">=1.0.0"])
-def test_search_ambiguous_renders_candidates(tmp_path, virtual_ida_environment, version_spec):
-    """`plugin search <bare-name>` aborts and suggests qualified references, keeping the version spec."""
+@pytest.mark.parametrize(
+    "query,hints,absent",
+    [
+        (
+            "shared",
+            ["shared@https://github.com/org-a/shared", "shared@https://github.com/org-b/shared"],
+            [],
+        ),
+        (
+            "shared>=1.0.0",
+            ["shared@https://github.com/org-a/shared", "shared@https://github.com/org-b/shared"],
+            [],
+        ),
+        (
+            "shared==1.0.0",
+            ["shared==1.0.0@https://github.com/org-a/shared"],
+            ["shared==1.0.0@https://github.com/org-b/shared"],
+        ),
+    ],
+)
+def test_search_ambiguous_name_shows_each_plugin(tmp_path, virtual_ida_environment, query, hints, absent):
+    """`plugin search <bare-name>` shows each plugin with the name, and a qualified install hint for each."""
     repo_dir = _build_colliding_repo_dir(tmp_path)
 
     runner = CliRunner(mix_stderr=False)
-    result = runner.invoke(plugin_group, ["--repo", str(repo_dir), "search", f"shared{version_spec}"])
+    result = runner.invoke(plugin_group, ["--repo", str(repo_dir), "search", query])
+
+    assert result.exit_code == 0, result.output
+    install_hints = [
+        line.partition("install with: hcli plugin install ")[2].strip()
+        for line in result.output.splitlines()
+        if "install with: hcli plugin install " in line
+    ]
+    assert install_hints == hints
+    for hint in absent:
+        assert hint not in result.output
+    assert "shared@https://github.com/org-a/shared" in result.output
+    assert "shared@https://github.com/org-b/shared" in result.output
+
+
+def test_search_ambiguous_name_hint_installs_that_plugin(tmp_path, virtual_ida_environment):
+    """The install hint under each plugin of an ambiguous name installs that plugin."""
+    from hcli.lib.ida.plugin.install import get_installed_plugin_records
+
+    repo_dir = _build_colliding_repo_dir(tmp_path)
+
+    runner = CliRunner(mix_stderr=False)
+    result = runner.invoke(plugin_group, ["--repo", str(repo_dir), "search", "shared"])
+    assert result.exit_code == 0, result.output
+    hint = result.output.partition("install with: hcli plugin install ")[2].splitlines()[0].strip()
+
+    result = runner.invoke(plugin_group, ["--repo", str(repo_dir), "install", hint])
+    assert result.exit_code == 0, result.output
+    [record] = get_installed_plugin_records()
+    assert record.host == hint.partition("@")[2]
+
+
+def test_search_ambiguous_name_without_matching_version_fails(tmp_path, virtual_ida_environment):
+    """An ambiguous name fails when none of its plugins has the requested version."""
+    repo_dir = _build_colliding_repo_dir(tmp_path)
+
+    runner = CliRunner(mix_stderr=False)
+    result = runner.invoke(plugin_group, ["--repo", str(repo_dir), "search", "shared==3.0.0"])
 
     assert result.exit_code != 0
-    assert "plugin name 'shared' is ambiguous" in result.output
-    assert f"shared{version_spec}@https://github.com/org-a/shared" in result.output
-    assert f"shared{version_spec}@https://github.com/org-b/shared" in result.output
+    assert "install with:" not in result.output
 
 
 def test_search_qualified_exact_name_resolves(tmp_path, virtual_ida_environment):

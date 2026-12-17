@@ -208,7 +208,7 @@ A plugin can declare other plugins as dependencies in its `ida-plugin.json`, and
 
 After the resolution, HCLI installs the plugin first, and then each dependency after the plugins that it requires. When a required dependency fails during its install, for example because of a download or pip error, HCLI removes the plugin again, but the dependencies that installed before the failure stay installed.
 
-If a dependency is already installed and satisfies the version requirement, it is skipped. If the installed version is older than a pinned version, HCLI upgrades it. If the installed version is newer than a pin, HCLI keeps it and logs a warning. Because only one plugin of each name can be installed, HCLI selects a dependency on the name of an installed plugin only from the host of the installed plugin, and a dependency on that name with a different `@host` fails. A plugin with the same name and host in more than one configured repository is one plugin. When a bare dependency name matches plugins from different hosts, the install stops with an error; the declaring plugin must use the `name@host` format to disambiguate. HCLI checks this for the dependencies of every version that can install on your IDA installation, required and optional, and also for versions that it does not select. A dependency that an installed plugin satisfies is not checked.
+If a dependency is already installed and satisfies the version requirement, it is skipped. If the installed version is older than a pinned version, HCLI upgrades it. If the installed version is newer than a pin, HCLI keeps it and logs a warning. Because only one plugin of each name can be installed, HCLI selects a dependency on the name of an installed plugin only from the host of the installed plugin, and a dependency on that name with a different `@host` fails. A plugin with the same name and host in more than one configured repository is one plugin. When a bare dependency name matches plugins from different hosts, the install stops with an error and prints an install command for each candidate. An installed candidate satisfies the dependency, so you can install one of them first and then try again. The declaring plugin can prevent the error with the `name@host` format. HCLI checks this for the dependencies of every version that can install on your IDA installation, required and optional, and also for versions that it does not select. A dependency that an installed plugin satisfies is not checked.
 
 `hcli plugin upgrade foo` uses the same rules, but only for versions of `foo` that are newer than the installed one. It installs the newest of them whose dependencies can be resolved. When none can be installed and the installed version matches the spec, it prints that `foo` is up to date, followed by `newer versions cannot be installed here:` and the reasons, and exits with success. When the spec excludes the installed version, for example `foo==3.0` with 2.0 installed, and no matching version can be installed, the upgrade exits with a failure. An ambiguous dependency name in a newer version is an error, and the upgrade exits with a failure. When the repository has no newer version, HCLI does not check IDA's Python version.
 
@@ -313,7 +313,9 @@ To restore the default configuration later, re-add the built-in repositories wit
 
 ### Disambiguating plugin names
 
-When two plugins share the same bare name in the repository (for example, different forks of the same project), HCLI cannot tell which one you mean from the name alone. The `search`, `install`, and `upgrade` commands will print the ambiguous candidates and ask you to qualify the reference with the plugin's repository URL:
+Two plugins in the repository can have the same bare name, for example two forks of the same project. Then the name alone does not identify one plugin. `hcli plugin search ida-chat` shows each plugin with that name, one after the other. A heading in the `name@host` form starts the section of each plugin, and the install hint of each plugin gives its qualified name. When you add a version spec, such as `ida-chat==1.0.0`, a plugin without a matching version shows the reason. With `--json`, the search gives an error object that lists the qualified names, and exits with status 1.
+
+When you run `hcli plugin install ida-chat` in a terminal, HCLI asks which plugin you mean. Each entry shows the repository that lists the plugin, the qualified name, the newest version, and the start of the description. `install` looks for the name only in your default repository, or in the repository of a `repo/` prefix, so the entries come from that repository, sorted by their repository URL. After you select a plugin, HCLI prints its qualified name, for example `using ida-chat@https://github.com/HexRaysSA/ida-chat-plugin`, and continues. HCLI does not remember the selection. `hcli plugin bundle create` asks in the same way. It looks for a name without a prefix in all configured repositories, and lists the plugins from your default repository first, then the plugins from the other repositories in their configured order. HCLI asks only when standard input and standard output are terminals and `--json` is not given. Otherwise, the command stops and prints the candidates:
 
 ```console
 ❯ hcli plugin install ida-chat
@@ -323,11 +325,21 @@ Choose one of:
   ida-chat@https://github.com/tanu360/ida-chat-plugin
 ```
 
-You can pin the reference with `name@repository-url`, and optionally include a version spec:
+To prevent the question, pin the reference with `name@repository-url`, and optionally include a version spec:
 
 ```console
 ❯ hcli plugin install ida-chat@https://github.com/HexRaysSA/ida-chat-plugin
 ❯ hcli plugin install ida-chat==1.0.0@https://github.com/HexRaysSA/ida-chat-plugin
+```
+
+A plugin can also declare a dependency with a bare name that matches plugins from more than one host. Then `hcli plugin install` and `hcli plugin upgrade` do not ask. They stop with an error, and print an install command for each candidate. Install one of the candidates first. Its installed copy then satisfies the dependency, and you can run the command again:
+
+```console
+❯ hcli plugin install my-suite
+Error: cannot resolve my-suite 1.0.0 -> helper for linux-x86_64 IDA 9.2: helper is ambiguous, use one of: ...
+To use one of them, install it first, then try again:
+  hcli plugin install helper@https://github.com/org-a/helper
+  hcli plugin install helper@https://github.com/org-b/helper
 ```
 
 Because plugins install into `$IDAUSR/plugins/<name>`, only one plugin with a given bare name can be installed at a time. If you need to switch to a different same-named plugin from another repository, uninstall the current one first. Similarly, `upgrade` will not change the source repository: once a plugin is installed, its repository is recorded in the local metadata and upgrades are anchored to it.

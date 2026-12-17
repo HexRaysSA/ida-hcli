@@ -31,6 +31,7 @@ from hcli.lib.ida.plugin.repo import (
     get_plugin_by_name,
     is_compatible_location,
 )
+from hcli.lib.util.io import get_hcli_display_command
 
 logger = logging.getLogger(__name__)
 
@@ -215,6 +216,14 @@ class AmbiguousRequirementError(ResolutionError):
         self.candidates = list(dict.fromkeys(candidates))
         choices = ", ".join(f"{name}@{host}" for _, host in self.candidates)
         super().__init__(cell, chain, requirements, [f"{name} is ambiguous, use one of: {choices}"])
+
+    def render_install_hint(self) -> str:
+        """Commands that install one of the candidates, whose installed copy then satisfies the requirement."""
+        command = get_hcli_display_command()
+        lines = ["To use one of them, install it first, then try again:"]
+        for name, host in sorted(self.candidates, key=lambda candidate: normalize_plugin_host(candidate[1])):
+            lines.append(f"  {command} plugin install {name}@{host}")
+        return "\n".join(lines)
 
 
 class StepLimitError(ResolutionError):

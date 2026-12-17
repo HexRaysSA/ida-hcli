@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import re
 import sys
 from pathlib import Path
 
@@ -90,6 +91,30 @@ def test_upgrade_fails_when_a_newer_version_needs_an_ambiguous_plugin(windows_id
     assert "b is ambiguous" in output
     assert "already up to date" not in output
     assert _get_installed() == {"a": "1.0.0"}
+
+
+def test_upgrade_ambiguous_dependency_hint_installs_a_candidate_that_satisfies_it(windows_ida_environment, tmp_path):
+    _install_from(tmp_path, "installed", {"a1.zip": _make_plugin_zip("a", "1.0.0")}, "a")
+    repo_dir = _make_named_repo_dir(
+        tmp_path,
+        "repo",
+        {
+            "a2.zip": _make_plugin_zip("a", "2.0.0", deps=["b"]),
+            "b-one.zip": _make_plugin_zip("b", "1.0.0", host="https://github.com/one/b"),
+            "b-two.zip": _make_plugin_zip("b", "1.0.0", host="https://github.com/two/b"),
+        },
+    )
+
+    result = _invoke("--repo", str(repo_dir), "upgrade", "a")
+
+    assert result.exit_code != 0
+    hints = re.findall(r"plugin install (\S+@\S+)", result.output + result.stderr)
+    assert hints == ["b@https://github.com/one/b", "b@https://github.com/two/b"]
+
+    assert _invoke("--repo", str(repo_dir), "install", hints[1]).exit_code == 0
+    result = _invoke("--repo", str(repo_dir), "upgrade", "a")
+    assert result.exit_code == 0, _get_output(result)
+    assert _get_installed() == {"a": "2.0.0", "b": "1.0.0"}
 
 
 def test_upgrade_selects_newest_viable_version(windows_ida_environment, tmp_path):

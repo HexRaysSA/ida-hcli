@@ -13,7 +13,7 @@ from hcli.lib.constants.auth import CredentialType
 from hcli.lib.util.io import get_hcli_display_command
 
 
-def _can_prompt() -> bool:
+def can_prompt() -> bool:
     """Whether a person can answer a prompt: a terminal on both ends and no JSON output."""
     ctx = click.get_current_context(silent=True)
     params = ctx.params if ctx else {}
@@ -44,7 +44,7 @@ async def ensure_login() -> None:
     current_source = auth_service.get_current_credentials()
     email = current_source.email if current_source else "unknown"
     expired_message = f"[red]Your session {email} has expired, use '{get_hcli_display_command()} login'.[/red]"
-    if not _can_prompt() or not auth_service.can_store_credentials():
+    if not can_prompt() or not auth_service.can_store_credentials():
         console.print(expired_message)
         sys.exit(1)
 

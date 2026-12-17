@@ -180,6 +180,12 @@ def upgrade_plugin(ctx, plugin: str, no_build_isolation: bool) -> None:
         explain_failed_to_detect_ida_version(console)
         raise click.Abort()
 
+    except AmbiguousRequirementError as e:
+        logger.debug("error: %s", e, exc_info=True)
+        console.print(f"[red]Error[/red]: {e}")
+        console.print(e.render_install_hint(), highlight=False)
+        raise click.Abort()
+
     except click.Abort:
         raise
 
