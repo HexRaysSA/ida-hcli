@@ -66,6 +66,12 @@ If your Python setup works but does not match the recommended configuration, pas
 ❯ hcli plugin --no-python-environment-check install <name>
 ```
 
+## Installing IDA MCP
+
+`hcli mcp install` installs or upgrades IDA MCP and configures an agent integration. If the standalone Hex-Rays `ida-nexus` plugin is installed, HCLI replaces it with `ida-mcp`, which provides the same IDA integration. This also removes the old plugin's exact-version Python dependency constraint, allowing MCP to upgrade the shared `ida-nexus` package. Nexus settings and the shared Python package are not uninstalled.
+
+HCLI keeps a backup of the standalone plugin until MCP installation succeeds and restores it if installation fails or is cancelled. This does not roll back Python package changes. If another installed plugin explicitly depends on the standalone Nexus plugin, automatic replacement stops; update Nexus separately with `hcli plugin upgrade ida-nexus`, then use `hcli plugin install --upgrade ida-mcp@https://github.com/HexRaysSA/ida-mcp` to keep both plugins.
+
 ## Plugin repositories
 
 HCLI fetches plugins from named repositories. Two are configured by default:

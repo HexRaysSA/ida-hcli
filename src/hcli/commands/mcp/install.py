@@ -3,8 +3,12 @@
 from __future__ import annotations
 
 import json
+import logging
 import shutil
 import subprocess
+import tempfile
+from collections.abc import Generator
+from contextlib import contextmanager
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Literal
@@ -15,7 +19,18 @@ import rich_click as click
 from hcli.commands.plugin.install import install_plugin
 from hcli.lib.console import console, print_json, stderr_console
 from hcli.lib.constants import cli
+from hcli.lib.ida.plugin.components import walk_component_tree_from_directory
+from hcli.lib.ida.plugin.exceptions import PluginInUseError
+from hcli.lib.ida.plugin.install import (
+    _remove_editable_pth_file,
+    find_installed_plugin_in,
+    get_installed_plugin_records,
+    is_file_in_use_error,
+)
+from hcli.lib.ida.plugin.resolve import get_requirements
 from hcli.lib.ida.python.environment import get_system
+
+logger = logging.getLogger(__name__)
 
 PLUGIN_ID = "ida-mcp@HexRaysSA"
 
@@ -369,6 +384,70 @@ def _print_mcp_json() -> None:
     )
 
 
+@contextmanager
+def _migrate_nexus_plugin() -> Generator[None, None, None]:
+    """Replace the redundant standalone entry point, not the shared Python package.
+
+    Staging it outside the plugin scan also removes its old exact-version pip
+    constraint. Keep the backup outside .plugins-trash: plugin install sweeps
+    that directory before doing any work. Restore on failure or cancellation.
+    Config/state outside the plugin directory is deliberately left alone.
+    """
+    records = get_installed_plugin_records()
+    nexus = find_installed_plugin_in(records, "ida-nexus", "https://github.com/HexRaysSA/ida-nexus")
+    if nexus is None:
+        yield
+        return
+
+    for record in records:
+        if record.name.lower() in {"ida-nexus", "ida-mcp"}:
+            continue
+        metadatas = [record.metadata, *(meta for _, meta in walk_component_tree_from_directory(record.path))]
+        if any(req.name.lower() == "ida-nexus" for meta in metadatas for req in get_requirements(meta)):
+            raise click.ClickException(
+                f"Cannot replace the standalone ida-nexus plugin: {record.name} depends on it. "
+                "Update ida-nexus with `hcli plugin upgrade ida-nexus`, then install ida-mcp "
+                "with `hcli plugin install --upgrade ida-mcp@https://github.com/HexRaysSA/ida-mcp`."
+            )
+
+    stderr_console.print(
+        "Replacing the standalone ida-nexus plugin with ida-mcp, which provides the same IDA integration. "
+        "The shared Python package and Nexus settings will be kept."
+    )
+    backup_dir = Path(tempfile.mkdtemp(prefix=".mcp-nexus-migration-", dir=nexus.path.parent.resolve().parent))
+    backup = backup_dir / nexus.path.name
+    editable = nexus.path.is_symlink()
+    try:
+        nexus.path.rename(backup)
+    except OSError as e:
+        backup_dir.rmdir()
+        if is_file_in_use_error(e):
+            raise click.ClickException(str(PluginInUseError(nexus.name, nexus.path))) from e
+        raise click.ClickException(f"Could not stage the standalone Nexus plugin: {e}") from e
+
+    try:
+        yield
+    except BaseException:
+        # Do not let cleanup delete the only copy if restoring it fails.
+        try:
+            backup.rename(nexus.path)
+        except OSError as e:
+            raise click.ClickException(
+                f"MCP installation failed and Nexus could not be restored. "
+                f"Restore {backup} to {nexus.path} manually: {e}"
+            ) from e
+        backup_dir.rmdir()
+        raise
+    else:
+        if editable:
+            _remove_editable_pth_file(nexus.name)
+        try:
+            # rmtree unlinks an editable install's symlink, never its source.
+            shutil.rmtree(backup_dir)
+        except OSError:
+            logger.warning("Nexus was replaced, but its backup could not be removed: %s", backup_dir)
+
+
 def _install_ida_plugin(ctx: click.Context) -> None:
     # `plugin@url` references resolve through the repository state that the
     # `plugin` group callback builds, and `mcp` bypasses that group. Run it
@@ -381,14 +460,15 @@ def _install_ida_plugin(ctx: click.Context) -> None:
         # `upgrade=True`: this command is the entry point users re-run to (re)wire
         # an agent, so an already-installed ida-mcp must upgrade in place rather
         # than abort before the agent integration below ever runs.
-        plugin_ctx.invoke(
-            install_plugin,
-            plugin="ida-mcp@https://github.com/HexRaysSA/ida-mcp",
-            editable=False,
-            config=(),
-            no_build_isolation=False,
-            upgrade=True,
-        )
+        with _migrate_nexus_plugin():
+            plugin_ctx.invoke(
+                install_plugin,
+                plugin="ida-mcp@https://github.com/HexRaysSA/ida-mcp",
+                editable=False,
+                config=(),
+                no_build_isolation=False,
+                upgrade=True,
+            )
 
 
 @click.command()
