@@ -6,7 +6,7 @@ import io
 import logging
 import re
 import zipfile
-from dataclasses import dataclass
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 
 import httpx
@@ -25,8 +25,11 @@ from hcli.lib.ida.plugin import (
     parse_plugin_version,
     validate_metadata_in_plugin_archive,
 )
+from hcli.lib.ida.plugin.exceptions import AmbiguousPluginReferenceError
 from hcli.lib.ida.plugin.install import validate_metadata_in_plugin_directory
-from hcli.lib.ida.plugin.repo import fetch_plugin_archive
+from hcli.lib.ida.plugin.reference import DependencyEntry, PluginReference, format_dependency_spec
+from hcli.lib.ida.plugin.repo import BasePluginRepo, fetch_plugin_archive
+from hcli.lib.ida.plugin.repo.scoped import ScopedPluginRepo
 from hcli.lib.util.logging import m
 
 logger = logging.getLogger(__name__)
@@ -37,6 +40,8 @@ class LintResult:
     recommendations: int = 0
     # any error fails the lint command
     errors: int = 0
+    # finds the host of a bare dependency name; None leaves a placeholder in the recommendation
+    plugin_repo: BasePluginRepo | None = field(default=None, compare=False)
 
 
 def _lint_readme_in_directory(plugin_path: Path, source_name: str, result: LintResult) -> None:
@@ -224,16 +229,22 @@ def _lint_inline_python_dependencies(
         result.errors += 1
 
 
-def _is_github_host(url: str) -> bool:
-    from urllib.parse import urlparse
-
-    return (urlparse(url).hostname or "").lower() in ("github.com", "www.github.com")
+def _find_dependency_hosts(plugin_repo: BasePluginRepo | None, ref: PluginReference) -> list[str]:
+    """The hosts of the repository plugins that a bare dependency name matches, or none when the lookup fails."""
+    if plugin_repo is None:
+        return []
+    try:
+        return [plugin_repo.get_plugin_by_name(ref.name).host]
+    except AmbiguousPluginReferenceError as e:
+        return [host for _, host in e.candidates]
+    except KeyError:
+        return []
+    except (httpx.HTTPError, OSError) as e:
+        logger.warning("cannot look up the host of dependency %s: %s", ref.name, e)
+        return []
 
 
 def _check_dependency_specs(metadata: IDAMetadataDescriptor, source_name: str, result: LintResult) -> None:
-    from hcli.lib.ida.plugin.reference import DependencyEntry
-
-    warn_bare = not _is_github_host(metadata.plugin.host)
     for i, entry in enumerate(metadata.plugin.dependencies):
         if not isinstance(entry, DependencyEntry):
             console.print(
@@ -242,10 +253,24 @@ def _check_dependency_specs(metadata: IDAMetadataDescriptor, source_name: str, r
             result.errors += 1
             continue
         ref = entry.reference
-        if warn_bare and ref.host is None:
+        if ref.host is not None:
+            continue
+        bare = format_dependency_spec(ref)
+        hosts = _find_dependency_hosts(result.plugin_repo, ref)
+        if len(hosts) > 1:
+            choices = ", ".join(f"'{format_dependency_spec(replace(ref, host=host))}'" for host in hosts)
+            console.print(
+                f"[red]Error[/red] ({source_name}): plugin.dependencies[{i}]: "
+                f"use one of {choices} instead of '{bare}'; "
+                "install of this plugin fails now because the name is ambiguous"
+            )
+            result.errors += 1
+        else:
+            qualified = format_dependency_spec(replace(ref, host=hosts[0] if hosts else "<host>"))
             console.print(
                 f"[yellow]Recommendation[/yellow] ({source_name}): plugin.dependencies[{i}]: "
-                f"use name@host format ('{ref.name}@<host>') to avoid ambiguity across repositories"
+                f"use '{qualified}' instead of '{bare}'; "
+                "when a plugin with the same name comes from a different host, install of this plugin fails"
             )
             result.recommendations += 1
 
@@ -494,9 +519,14 @@ def _lint_plugin_archive(zip_data: bytes, source_name: str, result: LintResult) 
     "path",
     metavar="PATH|URL",
 )
-def lint_plugin_directory(path: str) -> None:
-    """Lint an IDA plugin directory, archive (.zip file), or HTTPS URL."""
-    result = LintResult()
+@click.pass_context
+def lint_plugin_directory(ctx: click.Context, path: str) -> None:
+    """Lint an IDA plugin directory, archive (.zip file), or HTTPS URL.
+
+    A bare dependency name is looked up in the plugin repositories to suggest its `name@host` form.
+    """
+    plugin_repo: BasePluginRepo | None = ctx.obj.get("plugin_repo")
+    result = LintResult(plugin_repo=ScopedPluginRepo(plugin_repo) if plugin_repo is not None else None)
 
     if path.startswith("https://"):
         logger.info("linting from HTTP URL")

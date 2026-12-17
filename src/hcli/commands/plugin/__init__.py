@@ -119,7 +119,7 @@ def plugin(
     ctx.obj["pip_options"] = pip_options
 
     # These subcommands don't touch the plugin repository, so skip the setup.
-    if ctx.invoked_subcommand in ("schema", "explain-environment", "uninstall", "config", "lint"):
+    if ctx.invoked_subcommand in ("schema", "explain-environment", "uninstall", "config"):
         return
 
     plugin_repo: hcli.lib.ida.plugin.repo.BasePluginRepo
@@ -129,7 +129,7 @@ def plugin(
             ida_config = get_ida_config()
             repositories = get_plugin_repositories(ida_config)
             if not repositories:
-                if ctx.invoked_subcommand != "repo":
+                if ctx.invoked_subcommand not in ("repo", "lint"):
                     console.print(
                         "[red]No plugin repositories configured[/red]. "
                         "Provide these in ida-config.json (.Settings.plugin-repositories)"

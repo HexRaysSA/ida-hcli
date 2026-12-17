@@ -18,7 +18,6 @@ from fixtures import make_test_install_context
 from pydantic import ValidationError
 
 from hcli.commands.plugin import plugin as plugin_group
-from hcli.commands.plugin.lint import LintResult, _check_dependency_specs
 from hcli.lib.ida.plugin import IDAMetadataDescriptor
 from hcli.lib.ida.plugin.dependencies import install_dependencies
 from hcli.lib.ida.plugin.install import (
@@ -890,51 +889,61 @@ def test_cross_repo_transitive_dep_resolves(virtual_ida_environment):
 # ---------------------------------------------------------------------------
 
 
-def test_lint_valid_dependencies(capsys):
-    data = _metadata_with_deps(["dep-a", "dep-b==1.0.0"])
-    descriptor = IDAMetadataDescriptor.model_validate(data)
-    result = LintResult()
-    _check_dependency_specs(descriptor, "test", result)
-    assert result == LintResult(recommendations=0)
+def _lint_with_repo(tmp_path: Path, deps: list[str | dict], archives: dict[str, bytes]):
+    plugin_dir = tmp_path / "my-pack"
+    plugin_dir.mkdir()
+    (plugin_dir / "ida-plugin.json").write_text(json.dumps(_make_plugin_metadata("my-pack", "1.0.0", deps=deps)))
+    (plugin_dir / "my-pack.py").write_text("# plugin")
+    repo_dir = tmp_path / "repo"
+    repo_dir.mkdir()
+    for filename, data in archives.items():
+        (repo_dir / filename).write_bytes(data)
+    result = CliRunner().invoke(plugin_group, ["--repo", str(repo_dir), "lint", str(plugin_dir)])
+    return result, " ".join(result.output.split())
 
 
-def test_lint_valid_mixed_dependencies(capsys):
-    data = _metadata_with_deps(
-        [
-            "dep-a",
-            {"plugin": "dep-b==1.0.0", "required": False},
-        ]
+def test_lint_bare_dep_suggests_host_from_repository(virtual_ida_environment, tmp_path):
+    result, output = _lint_with_repo(
+        tmp_path,
+        ["dep-a", "dep-b==1.0.0"],
+        {
+            "a.zip": _make_plugin_zip("dep-a", "1.0.0", host=HOST_B),
+            "b.zip": _make_plugin_zip("dep-b", "1.0.0", host=HOST_B),
+        },
     )
-    descriptor = IDAMetadataDescriptor.model_validate(data)
-    result = LintResult()
-    _check_dependency_specs(descriptor, "test", result)
-    assert result == LintResult(recommendations=0)
+    assert result.exit_code == 0, result.output
+    assert f"plugin.dependencies[0]: use 'dep-a@{HOST_B}' instead of 'dep-a'" in output
+    assert f"plugin.dependencies[1]: use 'dep-b==1.0.0@{HOST_B}' instead of 'dep-b==1.0.0'" in output
 
 
-def test_lint_bare_dep_warns_for_non_community_plugin(capsys):
-    data = _make_plugin_metadata("my-pack", "1.0.0", deps=["dep-a"], host=HOST_B)
-    descriptor = IDAMetadataDescriptor.model_validate(data)
-    result = LintResult()
-    _check_dependency_specs(descriptor, "test", result)
-    assert result == LintResult(recommendations=1)
-    captured = capsys.readouterr()
-    assert "name@host" in captured.out
+def test_lint_bare_dep_ambiguous_in_repository_fails(virtual_ida_environment, tmp_path):
+    result, output = _lint_with_repo(
+        tmp_path,
+        [{"plugin": "dep-a", "required": False}],
+        {
+            "a.zip": _make_plugin_zip("dep-a", "1.0.0", host=HOST),
+            "b.zip": _make_plugin_zip("dep-a", "1.0.0", host=HOST_B),
+        },
+    )
+    assert result.exit_code != 0
+    assert "Error" in output
+    assert f"'dep-a@{HOST}'" in output
+    assert f"'dep-a@{HOST_B}'" in output
+    assert "instead of 'dep-a'" in output
 
 
-def test_lint_qualified_dep_no_warning_for_non_community_plugin(capsys):
-    data = _make_plugin_metadata("my-pack", "1.0.0", deps=[f"dep-a@{HOST}"], host=HOST_B)
-    descriptor = IDAMetadataDescriptor.model_validate(data)
-    result = LintResult()
-    _check_dependency_specs(descriptor, "test", result)
-    assert result == LintResult(recommendations=0)
+def test_lint_bare_dep_not_in_repository_gets_placeholder(virtual_ida_environment, tmp_path):
+    result, output = _lint_with_repo(tmp_path, ["dep-a"], {})
+    assert result.exit_code == 0, result.output
+    assert "plugin.dependencies[0]: use 'dep-a@<host>' instead of 'dep-a'" in output
 
 
-def test_lint_bare_dep_no_warning_for_community_plugin(capsys):
-    data = _make_plugin_metadata("my-pack", "1.0.0", deps=["dep-a"], host=HOST)
-    descriptor = IDAMetadataDescriptor.model_validate(data)
-    result = LintResult()
-    _check_dependency_specs(descriptor, "test", result)
-    assert result == LintResult(recommendations=0)
+def test_lint_qualified_dep_has_no_dependency_finding(virtual_ida_environment, tmp_path):
+    result, output = _lint_with_repo(
+        tmp_path, [f"dep-a@{HOST}"], {"a.zip": _make_plugin_zip("dep-a", "1.0.0", host=HOST_B)}
+    )
+    assert result.exit_code == 0, result.output
+    assert "plugin.dependencies" not in output
 
 
 # ---------------------------------------------------------------------------
