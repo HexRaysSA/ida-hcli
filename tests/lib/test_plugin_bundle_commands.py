@@ -1044,6 +1044,26 @@ def test_bundle_create_fails_for_prefixed_spec_that_is_ambiguous_in_the_reposito
     assert f"other/a@{OTHER_HOST}" in output
 
 
+def test_bundle_create_without_a_terminal_fails_for_an_ambiguous_root_name(tmp_path):
+    repo_dir = _make_repo_dir(
+        tmp_path,
+        {
+            "a1.zip": _make_plugin_zip("a", "1.0.0"),
+            "a-other.zip": _make_plugin_zip("a", "1.0.0", host=OTHER_HOST),
+        },
+    )
+
+    out = tmp_path / "output.zip"
+    result = _invoke_create(repo_dir, out, ["linux-x86_64-cp312"], ["a"])
+
+    assert result.exit_code != 0
+    message = str(result.exception)
+    assert "a is ambiguous, use one of: " in message
+    assert f"a@{HOST}" in message
+    assert f"a@{OTHER_HOST}" in message
+    assert not out.exists()
+
+
 def test_bundle_create_treats_one_plugin_in_two_repositories_as_one_plugin(tmp_path):
     result = _invoke_create_with_repos(
         tmp_path,

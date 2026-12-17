@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import re
 import sys
 from pathlib import Path
 
@@ -355,6 +356,51 @@ def test_install_reports_ambiguous_dependency_by_its_own_name(virtual_ida_enviro
     assert result.exit_code != 0
     assert "plugin name 'a' is ambiguous" not in _get_output(result)
     assert "b is ambiguous" in _get_output(result)
+    assert _get_installed() == {}
+
+
+def _get_install_hints(result) -> list[str]:
+    return re.findall(r"plugin install (\S+@\S+)", result.output + result.stderr)
+
+
+def _make_ambiguous_dependency_repo(tmp_path: Path) -> Path:
+    return _make_repo_dir(
+        tmp_path,
+        {
+            "a1.zip": _make_plugin_zip("a", "1.0.0", deps=["b"]),
+            "b-one.zip": _make_plugin_zip("b", "1.0.0", host="https://github.com/one/b"),
+            "b-two.zip": _make_plugin_zip("b", "1.0.0", host="https://github.com/two/b"),
+        },
+    )
+
+
+def test_install_ambiguous_dependency_hint_installs_a_candidate_that_satisfies_it(virtual_ida_environment, tmp_path):
+    repo_dir = _make_ambiguous_dependency_repo(tmp_path)
+
+    result = _install(repo_dir, "a")
+
+    assert result.exit_code != 0
+    hints = _get_install_hints(result)
+    assert hints == ["b@https://github.com/one/b", "b@https://github.com/two/b"]
+
+    assert _install(repo_dir, hints[0]).exit_code == 0
+    result = _install(repo_dir, "a")
+    assert result.exit_code == 0, _get_output(result)
+    assert {record.name: record.host for record in get_installed_plugin_records()} == {
+        "a": "https://github.com/test/test",
+        "b": "https://github.com/one/b",
+    }
+
+
+def test_install_archive_with_ambiguous_dependency_hints_at_each_candidate(virtual_ida_environment, tmp_path):
+    repo_dir = _make_ambiguous_dependency_repo(tmp_path)
+    archive = tmp_path / "a.zip"
+    archive.write_bytes(_make_plugin_zip("a", "1.0.0", deps=["b"]))
+
+    result = _install(repo_dir, str(archive))
+
+    assert result.exit_code != 0
+    assert _get_install_hints(result) == ["b@https://github.com/one/b", "b@https://github.com/two/b"]
     assert _get_installed() == {}
 
 

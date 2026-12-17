@@ -19,6 +19,7 @@ import rich.status
 import rich_click as click
 
 from hcli import __version__ as hcli_version
+from hcli.lib.commands import can_prompt
 from hcli.lib.console import console, stderr_console
 from hcli.lib.ida.plugin import (
     IDAMetadataDescriptor,
@@ -38,7 +39,8 @@ from hcli.lib.ida.plugin.bundle import (
 from hcli.lib.ida.plugin.components import find_root_manifest_in_archive
 from hcli.lib.ida.plugin.exceptions import AmbiguousPluginReferenceError
 from hcli.lib.ida.plugin.reference import format_qualified_plugin_reference, parse_plugin_reference
-from hcli.lib.ida.plugin.repo import BasePluginRepo, PluginArchiveIndex
+from hcli.lib.ida.plugin.repo import BasePluginRepo, PluginArchiveIndex, get_plugin_by_name
+from hcli.lib.ida.plugin.repo.aggregate import AggregatePluginRepo
 from hcli.lib.ida.plugin.repo.bundle import (
     PluginBundleRepo,
     is_plugin_bundle,
@@ -54,6 +56,8 @@ from hcli.lib.ida.plugin.resolve import (
 )
 from hcli.lib.ida.python import PIP_OPTIONS_DEFAULT, PipOptions
 from hcli.lib.venv import PARENT_PYTHON_ENV_VARS
+
+from ._choose import choose_plugin_reference, get_plugin_choices
 
 logger = logging.getLogger(__name__)
 
@@ -237,6 +241,8 @@ def create(
         elif repo_path.exists():
             parent_repo = JSONFilePluginRepo.from_file(repo_path)
 
+    root_hosts.update(_choose_root_hosts(ctx, plugin_specs, parent_repo))
+
     try:
         pip_targets = _resolve_targets(platforms, pythons, targets)
     except click.BadParameter as e:
@@ -376,18 +382,71 @@ def _get_root_hosts(ctx: click.Context, plugin_specs: tuple[str, ...], bundle_re
                 f"--repo already selects the only repository searched."
             )
             raise click.Abort()
+        named_repo = repo_for_reference(ctx, ref)
         try:
-            plugin = repo_for_reference(ctx, ref).get_plugin_by_name(ref.name, host=ref.host)
+            plugin = named_repo.get_plugin_by_name(ref.name, host=ref.host)
         except KeyError:
             console.print(f"[red]Plugin {ref.name} is not in repository {ref.repo}[/red]")
             raise click.Abort()
         except AmbiguousPluginReferenceError as e:
+            if can_prompt():
+                candidates = AmbiguousPluginReferenceError(ref.name, e.candidates, ref.version_spec).candidate_refs
+                choices = get_plugin_choices(
+                    [replace(candidate, repo=ref.repo) for candidate in candidates],
+                    [(plugin, ref.repo) for plugin in named_repo.get_plugins()],
+                )
+                hosts[spec] = choose_plugin_reference(ref.name, choices).host or ""
+                continue
             console.print(f"[red]Plugin name '{ref.name}' is ambiguous in repository {ref.repo}[/red]")
             console.print("Choose one of:")
             for candidate_ref in e.candidate_refs:
                 console.print(f"  {ref.repo}/{format_qualified_plugin_reference(candidate_ref)}")
             raise click.Abort()
         hosts[spec] = plugin.host
+    return hosts
+
+
+def _choose_root_hosts(
+    ctx: click.Context, plugin_specs: tuple[str, ...], plugin_repo: BasePluginRepo | None
+) -> dict[str, str]:
+    """Ask which plugin each positional spec without a prefix or host means, when its name matches several hosts.
+
+    Without a terminal, nothing is asked, and the resolution reports the ambiguous name.
+
+    Returns:
+        the host of the chosen plugin, by spec.
+    """
+    if plugin_repo is None or not can_prompt():
+        return {}
+    specs = []
+    for spec in plugin_specs:
+        if _is_local_plugin_spec(spec):
+            continue
+        try:
+            ref = parse_plugin_reference(spec)
+        except ValueError:
+            continue
+        if ref.repo is None and ref.host is None:
+            specs.append((spec, ref))
+    if not specs:
+        return {}
+
+    aggregate = plugin_repo if isinstance(plugin_repo, AggregatePluginRepo) else None
+    listed = [(plugin, aggregate.repo_of(plugin) if aggregate else None) for plugin in plugin_repo.get_plugins()]
+    default_repo = ctx.obj.get("default_plugin_repo") if aggregate else None
+    repositories = list(aggregate.repositories) if aggregate else []
+    merged = ScopedPluginRepo(plugin_repo).get_plugins()
+
+    hosts: dict[str, str] = {}
+    for spec, ref in specs:
+        try:
+            get_plugin_by_name(merged, ref.name)
+        except KeyError:
+            continue
+        except AmbiguousPluginReferenceError as e:
+            candidates = AmbiguousPluginReferenceError(ref.name, e.candidates, ref.version_spec).candidate_refs
+            choices = get_plugin_choices(candidates, listed, default_repo, repositories)
+            hosts[spec] = choose_plugin_reference(ref.name, choices).host or ""
     return hosts
 
 

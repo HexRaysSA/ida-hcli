@@ -10,6 +10,7 @@ import httpx
 import rich.status
 import rich_click as click
 
+from hcli.lib.commands import can_prompt
 from hcli.lib.console import console, stderr_console
 from hcli.lib.ida import (
     FailedToDetectIDAVersion,
@@ -52,6 +53,7 @@ from hcli.lib.ida.plugin.repo.scoped import ScopedPluginRepo
 from hcli.lib.ida.plugin.resolve import (
     AmbiguousRequirementError,
     Requirement,
+    Resolution,
     get_requirements,
     resolve,
 )
@@ -60,6 +62,7 @@ from hcli.lib.ida.plugin.settings import get_settings_to_prompt, has_setting_in_
 from hcli.lib.ida.python import PIP_OPTIONS_DEFAULT, PipOptions
 from hcli.lib.util.io import get_hcli_display_command
 
+from ._choose import choose_plugin_reference, get_plugin_choices
 from ._prompt import prompt_plugin_settings
 
 logger = logging.getLogger(__name__)
@@ -234,6 +237,22 @@ def _render_cleanup_hint(result: InstallResult) -> None:
         console.print(f"  Run `{get_hcli_display_command()} plugin uninstall {names}` to remove leftover dependencies.")
 
 
+def _resolve_root(requirement: Requirement, source_repo: ScopedPluginRepo, install_ctx: InstallContext) -> Resolution:
+    """Select the version of the root plugin and of its dependencies.
+
+    Raises:
+        AmbiguousRequirementError: when the root name or a dependency name matches plugins from several hosts.
+        ResolutionError: when the root or a required dependency cannot be satisfied.
+    """
+    with rich.status.Status("resolving plugin", console=stderr_console):
+        return resolve(
+            [requirement],
+            source_repo,
+            get_install_cell(install_ctx),
+            installed=get_installed_versions(exclude=requirement.name),
+        )
+
+
 @click.command()
 @click.pass_context
 @click.argument("plugin")
@@ -370,25 +389,27 @@ def install_plugin(
 
             requirement = Requirement.from_spec(plugin_spec)
             try:
-                with rich.status.Status("fetching plugin", console=stderr_console):
-                    resolution = resolve(
-                        [requirement],
-                        source_repo,
-                        get_install_cell(install_ctx),
-                        installed=get_installed_versions(exclude=ref.name),
-                    )
-                    plugin_name, buf = source_repo.fetch_plugin_location(
-                        resolution.selected[resolution.roots[requirement]]
-                    )
+                resolution = _resolve_root(requirement, source_repo, install_ctx)
             except AmbiguousRequirementError as e:
                 if e.name.lower() != ref.name.lower():
                     raise
                 ambiguous = AmbiguousPluginReferenceError(ref.name, e.candidates, ref.version_spec)
-                console.print(f"[red]Error[/red]: plugin name '{ambiguous.name}' is ambiguous")
-                console.print("Choose one of:")
-                for candidate_ref in ambiguous.candidate_refs:
-                    console.print(f"  {format_qualified_plugin_reference(candidate_ref)}")
-                raise click.Abort()
+                if not can_prompt():
+                    console.print(f"[red]Error[/red]: plugin name '{ambiguous.name}' is ambiguous")
+                    console.print("Choose one of:")
+                    for candidate_ref in ambiguous.candidate_refs:
+                        console.print(f"  {format_qualified_plugin_reference(candidate_ref)}")
+                    raise click.Abort()
+                repo_name = (ref.repo or ctx.obj.get("default_plugin_repo")) if ctx.obj.get("plugin_repos") else None
+                choices = get_plugin_choices(
+                    [dataclasses.replace(candidate, repo=ref.repo) for candidate in ambiguous.candidate_refs],
+                    [(plugin, repo_name) for plugin in plugin_repo.get_plugins()],
+                )
+                chosen = choose_plugin_reference(ref.name, choices)
+                requirement = dataclasses.replace(requirement, host=chosen.host)
+                resolution = _resolve_root(requirement, source_repo, install_ctx)
+            with rich.status.Status("fetching plugin", console=stderr_console):
+                plugin_name, buf = source_repo.fetch_plugin_location(resolution.selected[resolution.roots[requirement]])
 
         if not editable:
             assert buf is not None  # invariant: only the editable branch leaves buf as None
@@ -497,6 +518,12 @@ def install_plugin(
 
     except FailedToDetectIDAVersion:
         explain_failed_to_detect_ida_version(console)
+        raise click.Abort()
+
+    except AmbiguousRequirementError as e:
+        logger.debug("error: %s", e, exc_info=True)
+        console.print(f"[red]Error[/red]: {e}")
+        console.print(e.render_install_hint(), highlight=False)
         raise click.Abort()
 
     except InstalledPluginNameConflictError as e:

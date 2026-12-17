@@ -66,7 +66,7 @@ from hcli.lib.ida.plugin.exceptions import (
     PythonVersionIncompatibleError,
 )
 from hcli.lib.ida.plugin.reference import DependencyEntry, normalize_plugin_host
-from hcli.lib.ida.plugin.resolve import Resolution, get_requirements
+from hcli.lib.ida.plugin.resolve import AmbiguousRequirementError, Resolution, get_requirements
 from hcli.lib.ida.plugin.result import InstallResult, InstallStatus
 from hcli.lib.ida.python import (
     PIP_OPTIONS_DEFAULT,
@@ -1299,7 +1299,7 @@ def apply_install(
             plugin=plugin_name,
             version=version,
             status=InstallStatus.FAILED,
-            reason=str(e),
+            reason=_render_failure_reason(e),
         )
 
     dep_results, required_failure = _install_loose_dependencies(expanded, plugin_repo, ctx, named or None, plan)
@@ -1367,7 +1367,7 @@ def apply_upgrade(
             plugin=plugin_name,
             version=version,
             status=InstallStatus.FAILED,
-            reason=str(e),
+            reason=_render_failure_reason(e),
         )
 
     upgrade_config_templates_or_warn(old_templates, destination_path, metadata.plugin.name)
@@ -1429,6 +1429,12 @@ def get_metadata_with_components(
         return metadata
     plugin = metadata.plugin.model_copy(update={"components": list(component_metadatas.values())})
     return metadata.model_copy(update={"plugin": plugin})
+
+
+def _render_failure_reason(e: Exception) -> str:
+    if isinstance(e, AmbiguousRequirementError):
+        return f"{e}\n{e.render_install_hint()}"
+    return str(e)
 
 
 def _plan_loose_dependencies(

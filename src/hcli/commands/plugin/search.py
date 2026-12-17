@@ -33,6 +33,7 @@ from hcli.lib.ida.plugin.install import InstalledPluginRecord, find_installed_pl
 from hcli.lib.ida.plugin.reference import (
     PluginReference,
     format_qualified_plugin_reference,
+    normalize_plugin_host,
     parse_plugin_reference,
 )
 from hcli.lib.ida.plugin.repo import (
@@ -45,7 +46,10 @@ from hcli.lib.ida.plugin.repo import (
     is_compatible_plugin,
     is_compatible_plugin_version,
 )
+from hcli.lib.ida.plugin.repo.aggregate import AggregatePluginRepo
+from hcli.lib.ida.plugin.repo.scoped import ScopedPluginRepo
 
+from ._choose import get_plugin_choices
 from ._listing import format_install_reference, get_repository_group_sort_key, render_plugin_label
 
 logger = logging.getLogger(__name__)
@@ -70,10 +74,10 @@ class PluginNameQueryResult(BaseModel):
     versions: list[VersionEntry]
     # Which configured repository served this plugin; see KeywordMatchEntry.repo.
     repo: str | None = None
-    # The repository URL the query was qualified with, if any. A bare name that
-    # collides fails the query, so a colliding plugin only gets this far with
-    # one, and its install hint needs it too. Not reported: the plugin metadata
-    # already carries its repository URL.
+    # The repository URL the query was qualified with, if any. Search queries
+    # each plugin of a colliding bare name with its URL, and its install hint
+    # needs it too. Not reported: the plugin metadata already carries its
+    # repository URL.
     host: str | None = Field(default=None, exclude=True)
 
 
@@ -183,14 +187,6 @@ def collect_ambiguity_error(err: AmbiguousPluginReferenceError) -> AmbiguityErro
         name=err.name,
         candidates=[format_qualified_plugin_reference(ref) for ref in err.candidate_refs],
     )
-
-
-def render_ambiguity_error_text(err: AmbiguousPluginReferenceError) -> None:
-    """Render the user-facing message for an ambiguous bare-name query."""
-    console.print(f"[red]Error[/red]: plugin name '{err.name}' is ambiguous")
-    console.print("Choose one of:")
-    for ref in err.candidate_refs:
-        console.print(f"  {format_qualified_plugin_reference(ref)}")
 
 
 def collect_plugin_metadata(metadata: IDAMetadataDescriptor) -> dict[str, Any]:
@@ -492,6 +488,83 @@ def render_plugin_spec_query_text(
         render_plugin_version_range_query_text(result, default_repo=default_repo)
 
 
+def collect_plugin_query_result(
+    plugins: list[Plugin],
+    ref: PluginReference,
+    current_version: str,
+    current_platform: str,
+    installed_records: list[InstalledPluginRecord],
+    repo_of: Callable[[Plugin], str | None] = no_repo,
+) -> PluginNameQueryResult | PluginExactVersionQueryResult | PluginVersionRangeQueryResult:
+    if ref.version_spec:
+        return collect_plugin_spec_query_result(
+            plugins, ref, current_version, current_platform, installed_records, repo_of=repo_of
+        )
+    return collect_plugin_name_query_result(
+        plugins, ref, current_version, current_platform, installed_records, repo_of=repo_of
+    )
+
+
+def render_plugin_query_text(
+    result: PluginNameQueryResult | PluginExactVersionQueryResult | PluginVersionRangeQueryResult,
+    default_repo: str | None = None,
+) -> None:
+    if isinstance(result, PluginNameQueryResult):
+        render_plugin_name_query_text(result, default_repo=default_repo)
+    else:
+        render_plugin_spec_query_text(result, default_repo=default_repo)
+
+
+def render_ambiguous_query_text(
+    err: AmbiguousPluginReferenceError,
+    plugins: list[Plugin],
+    current_version: str,
+    current_platform: str,
+    installed_records: list[InstalledPluginRecord],
+    repo_of: Callable[[Plugin], str | None],
+    default_repo: str | None,
+    repositories: Sequence[str],
+) -> bool:
+    """Show each plugin that an ambiguous name matches, under its qualified name, in the order of the chooser.
+
+    A plugin without a version that matches the spec shows the reason instead.
+
+    Returns:
+        Whether at least one plugin has a matching version.
+    """
+    choices = get_plugin_choices(
+        err.candidate_refs, [(plugin, repo_of(plugin)) for plugin in plugins], default_repo, repositories
+    )
+    console.print(f"plugin name '{err.name}' matches {len(choices)} plugins")
+    found = False
+    for ref in (choice.reference for choice in choices):
+        console.print()
+        console.print(f"[blue]{ref.name}@{ref.host}[/blue]", highlight=False)
+        try:
+            result = collect_plugin_query_result(
+                plugins, ref, current_version, current_platform, installed_records, repo_of=repo_of
+            )
+        except KeyError as e:
+            console.print(e.args[0])
+            continue
+        render_plugin_query_text(result, default_repo=default_repo)
+        found = True
+    return found
+
+
+def get_merged_plugins(aggregate: AggregatePluginRepo) -> tuple[list[Plugin], Callable[[Plugin], str | None]]:
+    """The plugins of all repositories with one entry for each name and host, and the repository of each entry.
+
+    An entry that several repositories list takes the first of them in the configured order.
+    """
+    repos: dict[tuple[str, str], str | None] = {}
+    for plugin in aggregate.get_plugins():
+        repos.setdefault((plugin.name.lower(), normalize_plugin_host(plugin.host)), aggregate.repo_of(plugin))
+    return ScopedPluginRepo(aggregate).get_plugins(), lambda plugin: repos.get(
+        (plugin.name.lower(), normalize_plugin_host(plugin.host))
+    )
+
+
 def collect_keyword_matches(
     plugins: list[Plugin],
     query: str,
@@ -686,33 +759,17 @@ def search_plugins(ctx, query: str | None = None, json_output: bool = False) -> 
                 render_keyword_query_text(keyword_result, default_repo=default_repo)
             return
 
+        if aggregate is not None:
+            plugins, repo_of = get_merged_plugins(aggregate)
+
         try:
-            if ref.version_spec:
-                spec_result = collect_plugin_spec_query_result(
-                    plugins,
-                    ref,
-                    current_version,
-                    current_platform,
-                    installed_records,
-                    repo_of=repo_of,
-                )
-                if json_output:
-                    print_json(_dump_result(spec_result))
-                else:
-                    render_plugin_spec_query_text(spec_result, default_repo=default_repo)
+            result = collect_plugin_query_result(
+                plugins, ref, current_version, current_platform, installed_records, repo_of=repo_of
+            )
+            if json_output:
+                print_json(_dump_result(result))
             else:
-                name_result = collect_plugin_name_query_result(
-                    plugins,
-                    ref,
-                    current_version,
-                    current_platform,
-                    installed_records,
-                    repo_of=repo_of,
-                )
-                if json_output:
-                    print_json(_dump_result(name_result))
-                else:
-                    render_plugin_name_query_text(name_result, default_repo=default_repo)
+                render_plugin_query_text(result, default_repo=default_repo)
 
         except AmbiguousPluginReferenceError as e:
             # get_plugin_by_name does not know the user's version spec; attach
@@ -724,8 +781,11 @@ def search_plugins(ctx, query: str | None = None, json_output: bool = False) -> 
                 print_json(_dump_result(collect_ambiguity_error(e)))
                 ctx.exit(1)
 
-            render_ambiguity_error_text(e)
-            raise click.Abort()
+            repositories = list(aggregate.repositories) if aggregate is not None else []
+            if not render_ambiguous_query_text(
+                e, plugins, current_version, current_platform, installed_records, repo_of, default_repo, repositories
+            ):
+                raise click.Abort()
 
         except (KeyError, ValueError) as e:
             if not json_output:

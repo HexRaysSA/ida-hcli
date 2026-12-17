@@ -682,3 +682,22 @@ def test_install_archive_listed_by_two_repositories(virtual_ida_environment, blo
 
     assert result.exit_code == 0, result.output + result.stderr
     assert ("dup", "1.0.0") in [(r.name, r.version) for r in get_installed_plugin_records()]
+
+
+@pytest.mark.parametrize("query", ["dup", "dup>=1.0.0"])
+def test_search_name_listed_by_two_repositories_is_one_plugin(virtual_ida_environment, block_network, tmp_path, query):
+    """Two repositories that list the same name and host list one plugin, with the versions of both."""
+    runner = CliRunner(mix_stderr=False)
+    _add_fs_repo(
+        runner, tmp_path, "first", {"dup.zip": _make_plugin_zip("dup", "1.0.0", host="https://github.com/a/dup")}
+    )
+    _add_fs_repo(
+        runner, tmp_path, "second", {"dup.zip": _make_plugin_zip("dup", "2.0.0", host="https://github.com/a/dup")}
+    )
+
+    result = _invoke(runner, "search", query)
+
+    assert result.exit_code == 0, result.output + result.stderr
+    assert "matches" not in result.output
+    assert "1.0.0" in result.output
+    assert "2.0.0" in result.output

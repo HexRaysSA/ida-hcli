@@ -2,6 +2,11 @@
 
 ## unreleased
 
+### Added
+- Select the plugin from a list when `hcli plugin install` or `hcli plugin bundle create` gets a plugin name that matches plugins from more than one host
+- Run `hcli plugin search NAME` to see each plugin with that name when the name matches plugins from more than one host
+- Run the install command that hcli prints for a plugin dependency whose name matches plugins from more than one host
+
 ### Changed
 - Run `hcli plugin lint` to get the `name@host` form of each bare plugin dependency, also for plugins on GitHub
 - `hcli plugin lint` fails when a bare plugin dependency matches plugins from more than one host
@@ -12,6 +17,7 @@
 - `hcli share get` and `hcli share list` save the requested share, also when another share has the same name and size
 - Keep the existing local file when a download fails
 - `hcli plugin install` from a URL, `.zip` file, or directory no longer fails with "ambiguous plugin reference" when a repository lists another plugin with the same name
+- `hcli plugin search NAME` shows one plugin when more than one repository lists it with the same host
 
 ## [0.30.0] - 2026-12-15
 
