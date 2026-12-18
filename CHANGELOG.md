@@ -6,6 +6,7 @@
 - Select the plugin from a list when `hcli plugin install` or `hcli plugin bundle create` gets a plugin name that matches plugins from more than one host
 - Run `hcli plugin search NAME` to see each plugin with that name when the name matches plugins from more than one host
 - Run the install command that hcli prints for a plugin dependency whose name matches plugins from more than one host
+- Run `hcli mcp install` to install IDA MCP for OpenCode when PATH has the `opencode-cli` command of the OpenCode desktop app and no `opencode` command
 
 ### Changed
 - Run `hcli plugin lint` to get the `name@host` form of each bare plugin dependency, also for plugins on GitHub

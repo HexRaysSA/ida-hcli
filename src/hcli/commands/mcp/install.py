@@ -35,6 +35,7 @@ class Agent:
 class AgentDefinition:
     name: str
     supports_local: bool
+    aliases: tuple[str, ...] = ()
 
 
 def _require_uv() -> None:
@@ -118,7 +119,7 @@ _AGENT_DEFINITIONS = {
     "agy": AgentDefinition(name="Antigravity", supports_local=False),
     "pi": AgentDefinition(name="Pi", supports_local=True),
     "omp": AgentDefinition(name="Oh My Pi", supports_local=True),
-    "opencode": AgentDefinition(name="OpenCode", supports_local=False),
+    "opencode": AgentDefinition(name="OpenCode", supports_local=False, aliases=("opencode-cli",)),
 }
 
 
@@ -130,7 +131,10 @@ def _find_command(command: str) -> str | None:
 def _find_agents() -> list[Agent]:
     agents: list[Agent] = []
     for command, definition in _AGENT_DEFINITIONS.items():
-        executable = _find_command(command)
+        executable = next(
+            (found for name in (command, *definition.aliases) if (found := _find_command(name))),
+            None,
+        )
         if executable is not None:
             agents.append(
                 Agent(
@@ -158,7 +162,7 @@ def _run(agent: Agent, args: list[str], *, capture: bool = False) -> subprocess.
 
 
 def _run_checked(agent: Agent, args: list[str]) -> None:
-    console.print(f"[dim]> {agent.command} {' '.join(args)}[/dim]")
+    console.print(f"[dim]> {Path(agent.executable).stem} {' '.join(args)}[/dim]")
     result = _run(agent, args)
     if result.returncode != 0:
         raise click.ClickException(f"{agent.command} exited with status {result.returncode}")
