@@ -26,6 +26,7 @@
 - Answer "Log in now?" when a command finds an expired login, and the command continues after the login
 
 ### Fixed
+- `hcli ida install` on Windows installs IDA under `C:\Program Files` from a terminal without administrator rights: Windows asks for them when the installer starts. Before, hcli stopped with `[WinError 5] Access is denied`
 - `hcli update` on a standalone installation no longer prints a second update notice after the update or when hcli is already current
 - `hcli share get` saves a shared file only inside the target directory, also when the file name from the portal contains `..`, a path separator, or a drive letter. hcli also confines file names from download URLs, the download cache, GitHub release assets, and the hcli self-update to their directories
 - The hcli standalone binary shows the update notice on each run while a newer release is available. Before, it showed the notice only on the run that checked for a new release, at most once in 24 hours
