@@ -11,8 +11,10 @@ from typing import Any, Literal
 
 import questionary
 import rich_click as click
+from rich.markup import escape
 
 from hcli.commands.plugin.install import install_plugin
+from hcli.env import ENV
 from hcli.lib.console import console, print_json, stderr_console
 from hcli.lib.constants import cli
 from hcli.lib.ida.python.environment import get_system
@@ -329,6 +331,33 @@ def _install_opencode(agent: Agent) -> None:
     # Columns are ID, VERSION, SOURCE. Only update the configured release source.
     installed = any(line.split()[-1:] == [source] for line in listing.splitlines())
     _run_checked(agent, ["plugin", "update" if installed else "add", source])
+
+    python_exe = ENV.IDAPYTHON_VENV_EXECUTABLE
+    if not python_exe:
+        return
+
+    # The managed OpenCode service can outlive the shell that configured IDA's Python.
+    # Its native IDA plugin forwards environment variables from the service process.
+    configured = _query_text(agent, ["service", "get", "env", "IDAPYTHON_VENV_EXECUTABLE"])
+    if configured is not None and configured.strip() == python_exe:
+        return
+
+    if (
+        configured is not None
+        and questionary.confirm(
+            "Configure IDA's Python for the OpenCode service? This may interrupt active OpenCode sessions.",
+            default=True,
+        ).ask()
+    ):
+        _run_checked(agent, ["service", "set", "env", "IDAPYTHON_VENV_EXECUTABLE", python_exe])
+        console.print("OpenCode will use the configured IDA Python environment the next time its service starts.")
+    else:
+        stderr_console.print(
+            "[yellow]OpenCode's background service may not inherit IDA's Python environment.[/yellow]\n"
+            "Configure it before opening an IDA database from OpenCode:\n"
+            f'  opencode service set env IDAPYTHON_VENV_EXECUTABLE "{escape(python_exe)}"',
+            highlight=False,
+        )
 
 
 def _install_agent(agent: Agent, scope: Scope) -> None:

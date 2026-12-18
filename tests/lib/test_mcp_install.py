@@ -4,8 +4,10 @@ import json
 import os
 import sys
 from pathlib import Path
+from unittest.mock import Mock
 
 import pytest
+import questionary
 
 from hcli.commands.mcp.install import Agent, Scope, _find_agents, _install_agent, _install_ida_plugin
 
@@ -236,12 +238,62 @@ def test_omp_updates_existing_local_plugin(tmp_path: Path) -> None:
 
 
 @pytest.mark.parametrize("installed", [False, True])
-def test_opencode_install_uses_github_release_branch(tmp_path: Path, installed: bool) -> None:
+def test_opencode_install_uses_github_release_branch(
+    tmp_path: Path, installed: bool, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.delenv("IDAPYTHON_VENV_EXECUTABLE", raising=False)
     source = "github:HexRaysSA/ida-mcp#latest"
     listing = f"ID       VERSION  SOURCE\nida-mcp  1.0.0    {source}\n" if installed else "No plugins found\n"
     agent, log_path = make_fake_agent(tmp_path, "opencode", {("plugin", "list"): listing})
     _install_agent(agent, "global")
     assert read_commands(log_path) == [["plugin", "list"], ["plugin", "update" if installed else "add", source]]
+
+
+@pytest.mark.parametrize("configured", ["", "/old/ida/venv/bin/python"])
+def test_opencode_configures_ida_python(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, configured: str) -> None:
+    python_exe = str(tmp_path / "IDA Python" / "python")
+    monkeypatch.setenv("IDAPYTHON_VENV_EXECUTABLE", python_exe)
+    confirm = Mock(return_value=Mock(ask=Mock(return_value=True)))
+    monkeypatch.setattr(questionary, "confirm", confirm)
+    agent, log_path = make_fake_agent(
+        tmp_path,
+        "opencode",
+        {("service", "get", "env", "IDAPYTHON_VENV_EXECUTABLE"): configured},
+    )
+
+    _install_agent(agent, "global")
+
+    confirm.assert_called_once()
+    assert read_commands(log_path) == [
+        ["plugin", "list"],
+        ["plugin", "add", "github:HexRaysSA/ida-mcp#latest"],
+        ["service", "get", "env", "IDAPYTHON_VENV_EXECUTABLE"],
+        ["service", "set", "env", "IDAPYTHON_VENV_EXECUTABLE", python_exe],
+    ]
+
+
+@pytest.mark.parametrize("already_configured", [False, True])
+def test_opencode_preserves_running_service(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, already_configured: bool
+) -> None:
+    python_exe = str(tmp_path / "venv" / "python")
+    monkeypatch.setenv("IDAPYTHON_VENV_EXECUTABLE", python_exe)
+    confirm = Mock(return_value=Mock(ask=Mock(return_value=False)))
+    monkeypatch.setattr(questionary, "confirm", confirm)
+    agent, log_path = make_fake_agent(
+        tmp_path,
+        "opencode",
+        {("service", "get", "env", "IDAPYTHON_VENV_EXECUTABLE"): python_exe if already_configured else ""},
+    )
+
+    _install_agent(agent, "global")
+
+    assert confirm.call_count == (0 if already_configured else 1)
+    assert read_commands(log_path) == [
+        ["plugin", "list"],
+        ["plugin", "add", "github:HexRaysSA/ida-mcp#latest"],
+        ["service", "get", "env", "IDAPYTHON_VENV_EXECUTABLE"],
+    ]
 
 
 def test_ida_plugin_install_upgrades_when_already_installed(monkeypatch: pytest.MonkeyPatch) -> None:

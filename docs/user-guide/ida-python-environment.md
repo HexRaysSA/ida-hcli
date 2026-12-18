@@ -78,6 +78,16 @@ Shell profiles (`.zshrc`, `.bashrc`) only affect processes started from that she
 
 In Docker containers, the system Python is not writable (PEP 668 externally-managed), so you still need a venv. Use `--create-python-environment` when installing IDA and set `IDAPYTHON_VENV_EXECUTABLE` in the Dockerfile. See [Docker](../advanced/docker/README.md) for a working example.
 
+### AI agent background services
+
+If an AI agent uses a long-lived background process, it needs to receive `IDAPYTHON_VENV_EXECUTABLE` as well. For OpenCode, `hcli mcp install` offers to persist the configured interpreter in its managed service environment. If you install IDA MCP manually or change IDA's virtual environment later, run the following with the path to your IDA virtual environment's interpreter:
+
+```bash
+opencode service set env IDAPYTHON_VENV_EXECUTABLE /path/to/ida/venv/bin/python
+```
+
+Changing a [managed service environment variable](https://opencode.ai/docs/network/#service) stops the running OpenCode service, so finish active work before applying the change. The new environment is used the next time OpenCode starts its service.
+
 ## Checking the setup
 
 `hcli ida python doctor` reports which IDA and which interpreter HCLI resolved. It names the setup it recognizes and lists each difference from the recommended setup, with a fix:
