@@ -1,4 +1,4 @@
-"""The top-level error handler shows the traceback of an error only in debug mode."""
+"""The top-level error handler shows the traceback of a known error only in debug mode."""
 
 import pytest
 import rich_click as click
@@ -23,24 +23,24 @@ def run_failing_command(error: Exception):
 
 
 @pytest.mark.parametrize(
-    ("error", "message"),
+    ("error", "message", "tracebacks"),
     [
-        (APIError("server said no", 500), "API Error: server said no"),
-        (AuthenticationError("bad token", 401), "Authentication failed."),
-        (NotFoundError("no such thing", 404), "Resource not found: no such thing"),
-        (RateLimitError("slow down", 429), "Rate limit exceeded."),
-        (NoSpaceError("somewhere", 10, 5), "No space left on device"),
-        (RuntimeError("boom"), "Unexpected error: boom"),
+        (APIError("server said no", 500), "API Error: server said no", 0),
+        (AuthenticationError("bad token", 401), "Authentication failed.", 0),
+        (NotFoundError("no such thing", 404), "Resource not found: no such thing", 0),
+        (RateLimitError("slow down", 429), "Rate limit exceeded.", 0),
+        (NoSpaceError("somewhere", 10, 5), "No space left on device", 0),
+        (RuntimeError("boom"), "Unexpected error: boom", 1),
     ],
 )
-def test_error_exits_without_traceback(error, message):
+def test_only_unexpected_error_shows_traceback(error, message, tracebacks):
     result = run_failing_command(error)
 
     assert result.exit_code == 1
     assert message in result.output
-    # click.Abort would reach Python uncaught, which prints a traceback after the message
+    # click.Abort would reach Python uncaught, which prints a traceback of its own after the message
     assert isinstance(result.exception, SystemExit)
-    assert "Traceback" not in result.output
+    assert result.output.count("Traceback (most recent call last)") == tracebacks
 
 
 @pytest.mark.parametrize("error", [NotFoundError("no such thing", 404), RuntimeError("boom")])
