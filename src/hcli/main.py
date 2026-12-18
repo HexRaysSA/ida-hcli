@@ -3,6 +3,7 @@ from __future__ import annotations
 import logging
 import os
 import platform
+import sys
 import tempfile
 
 # Ensure all Python subprocesses (pip, idat scripts, etc.) use UTF-8 on Windows,
@@ -162,13 +163,14 @@ class MainGroup(click.RichGroup):
                 console.print(f"[red]{e}[/red]")
             else:
                 console.print(f"[red]Unexpected error: {e}[/red]")
-                # Optionally include debug info in debug mode
-                if ENV.HCLI_DEBUG:
-                    import traceback
 
-                    console.print(f"[dim]{traceback.format_exc()}[/dim]")
+            # Include debug info in debug mode
+            if ENV.HCLI_DEBUG:
+                import traceback
 
-            raise click.Abort()
+                console.print(f"[dim]{traceback.format_exc()}[/dim]")
+
+            sys.exit(1)
 
 
 @click.pass_context
