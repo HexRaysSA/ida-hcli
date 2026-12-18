@@ -20,6 +20,7 @@
 - `hcli plugin install` from a URL, `.zip` file, or directory no longer fails with "ambiguous plugin reference" when a repository lists another plugin with the same name
 - `hcli plugin search NAME` shows one plugin when more than one repository lists it with the same host
 - When hcli cannot run `idat` to detect IDA's Python interpreter, the error shows the fatal error that `idat` reported, such as a missing license, instead of "could not find expected lines in log output"
+- hcli no longer prints an error trace after an error message. Set `HCLI_DEBUG=1` to see the trace
 
 ## [0.30.0] - 2026-12-15
 
