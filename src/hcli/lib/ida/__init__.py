@@ -1306,6 +1306,11 @@ def _run_ida_batch_script(idat_path: Path, src: str, env: dict[str, str] | None 
 
             return json.loads(line[len("__hcli__:") :])
 
+        # idat writes a fatal error, such as a missing license, to stderr
+        fatal_error = " ".join(result.stderr.split()).rstrip(".")
+        if fatal_error:
+            raise RuntimeError(f"failed to invoke idat: {fatal_error}")
+
         log_tail = "\n".join(log_text.splitlines()[-20:])
         if log_tail:
             raise RuntimeError(f"failed to invoke idat: could not find expected lines in log output:\n{log_tail}")
