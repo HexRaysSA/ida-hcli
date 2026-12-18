@@ -84,10 +84,9 @@ If an AI agent uses a long-lived background process, it needs to receive `IDAPYT
 
 ```bash
 opencode service set env IDAPYTHON_VENV_EXECUTABLE /path/to/ida/venv/bin/python
-opencode service start
 ```
 
-Changing a [managed service environment variable](https://opencode.ai/docs/network/#service) stops the running OpenCode service, so finish active work before applying the change.
+Changing a [managed service environment variable](https://opencode.ai/docs/network/#service) stops the running OpenCode service, so finish active work before applying the change. The new environment is used the next time OpenCode starts its service.
 
 ## Checking the setup
 

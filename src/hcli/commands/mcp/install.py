@@ -350,13 +350,12 @@ def _install_opencode(agent: Agent) -> None:
         ).ask()
     ):
         _run_checked(agent, ["service", "set", "env", "IDAPYTHON_VENV_EXECUTABLE", python_exe])
-        _run_checked(agent, ["service", "start"])
+        console.print("OpenCode will use the configured IDA Python environment the next time its service starts.")
     else:
         stderr_console.print(
             "[yellow]OpenCode's background service may not inherit IDA's Python environment.[/yellow]\n"
             "Configure it before opening an IDA database from OpenCode:\n"
-            f'  opencode service set env IDAPYTHON_VENV_EXECUTABLE "{escape(python_exe)}"\n'
-            "  opencode service start",
+            f'  opencode service set env IDAPYTHON_VENV_EXECUTABLE "{escape(python_exe)}"',
             highlight=False,
         )
 

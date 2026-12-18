@@ -269,7 +269,6 @@ def test_opencode_configures_ida_python(tmp_path: Path, monkeypatch: pytest.Monk
         ["plugin", "add", "github:HexRaysSA/ida-mcp#latest"],
         ["service", "get", "env", "IDAPYTHON_VENV_EXECUTABLE"],
         ["service", "set", "env", "IDAPYTHON_VENV_EXECUTABLE", python_exe],
-        ["service", "start"],
     ]
 
 
