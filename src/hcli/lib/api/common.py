@@ -192,7 +192,7 @@ class APIClient:
         file_size = os.path.getsize(file_path)
 
         with (
-            open(file_path, "rb") as f,  # noqa: ASYNC230
+            open(file_path, "rb") as f,  # ruff: ignore[blocking-open-call-in-async-function]
             Progress(
                 "[progress.description]{task.description}",
                 "[progress.percentage]{task.percentage:>3.0f}%",
@@ -360,7 +360,7 @@ class APIClient:
                 # A failed download must not replace an existing file with a partial one.
                 partial = path.with_name(f"{path.name}.part")
                 try:
-                    with open(partial, "wb") as f:  # noqa: ASYNC230
+                    with open(partial, "wb") as f:  # ruff: ignore[blocking-open-call-in-async-function]
                         async for chunk in response.aiter_bytes(chunk_size=8192):
                             f.write(chunk)
                             if total_size > 0:

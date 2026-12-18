@@ -252,7 +252,7 @@ def ida_packs_platform(environment: dict[str, str] | None = None) -> bool:
 def require_ida_packs() -> None:
     """Fail before any download unless ida-packs, which does the pushing, loads (its native code included)."""
     try:
-        import ida_packs.lumina  # noqa: F401
+        import ida_packs.lumina  # ruff: ignore[unused-import]
     except ImportError as e:
         if isinstance(e, ModuleNotFoundError) and e.name == "ida_packs":
             if not ida_packs_platform():

@@ -720,7 +720,7 @@ def test_extraction_rejects_unc_entry_at_root(member: str):
         destination = Path(temp_dir) / "plugins" / "myplugin"
         destination.parent.mkdir()
         with pytest.raises(ValueError):
-            extract_zip_subdirectory_to(buf.getvalue(), Path("."), destination)
+            extract_zip_subdirectory_to(buf.getvalue(), Path(), destination)
 
         assert not destination.exists()
 
@@ -873,7 +873,7 @@ def test_extraction_execute_permission_follows_umask():
     with temp_umask(0o077), tempfile.TemporaryDirectory() as temp_dir:
         destination = Path(temp_dir) / "plugins" / "myplugin"
         destination.parent.mkdir()
-        extract_zip_subdirectory_to(buf.getvalue(), Path("."), destination)
+        extract_zip_subdirectory_to(buf.getvalue(), Path(), destination)
 
         _assert_extracted_file_mode(destination / "tool", 0o700)
 
@@ -889,7 +889,7 @@ def test_directory_install_keeps_execute_permission(umask_022):
 
         destination = Path(temp_dir) / "plugins" / "myplugin"
         destination.parent.mkdir()
-        extract_zip_subdirectory_to(pack_plugin_directory_to_zip(source), Path("."), destination)
+        extract_zip_subdirectory_to(pack_plugin_directory_to_zip(source), Path(), destination)
 
         _assert_extracted_file_mode(destination / "bin" / "tool", 0o755)
         _assert_extracted_file_mode(destination / "ida-plugin.json", 0o644)

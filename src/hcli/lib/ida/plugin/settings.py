@@ -119,7 +119,9 @@ def _write_setting(
     """Validate and persist a single setting to ida-config.json."""
     descr = metadata.plugin.get_setting(key)
 
-    if descr.type == "string" and not isinstance(value, str) or descr.type == "boolean" and not isinstance(value, bool):
+    if (descr.type == "string" and not isinstance(value, str)) or (
+        descr.type == "boolean" and not isinstance(value, bool)
+    ):
         raise ValueError(f"mismatching settings types: {plugin_name}: {key}: {descr.type} vs {type(value).__name__}")
 
     try:
