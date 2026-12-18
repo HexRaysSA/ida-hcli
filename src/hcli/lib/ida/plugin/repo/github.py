@@ -826,7 +826,7 @@ class GithubPluginRepo(BasePluginRepo):
 
         return [parse_repository(repo) for repo in sorted(repos)]
 
-    @functools.cache  # noqa: B019 - instance method caching is intentional; repo is long-lived
+    @functools.cache  # ruff: ignore[cached-instance-method] - instance method caching is intentional; repo is long-lived
     def get_plugins(self) -> list[Plugin]:
         assets = []
         source_archives = []

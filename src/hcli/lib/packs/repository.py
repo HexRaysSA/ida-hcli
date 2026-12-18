@@ -97,7 +97,7 @@ class RepoBackend(ABC):
     ) -> None:
         await self.aclose()
 
-    async def aclose(self) -> None:  # noqa: B027 - an optional hook, deliberately not abstract
+    async def aclose(self) -> None:  # ruff: ignore[empty-method-without-abstract-decorator] - an optional hook, deliberately not abstract
         """Release connections; the default holds none."""
 
     @abstractmethod

@@ -123,7 +123,7 @@ class AssetAPI:
 
         # Calculate SHA-256 checksum by streaming the file
         checksum_obj = hashlib.sha256()
-        with open(file_path_obj, "rb") as f:  # noqa: ASYNC230
+        with open(file_path_obj, "rb") as f:  # ruff: ignore[blocking-open-call-in-async-function]
             while chunk := f.read(8192):
                 checksum_obj.update(chunk)
         checksum = checksum_obj.hexdigest()

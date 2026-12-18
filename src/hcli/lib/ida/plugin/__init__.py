@@ -1272,7 +1272,7 @@ def validate_python_dependencies(dependencies: Sequence[object]) -> None:
     """
     for dependency in dependencies:
         if not isinstance(dependency, str):
-            raise ValueError(f"Python dependency must be a string, got {type(dependency).__name__}")  # noqa: TRY004
+            raise ValueError(f"Python dependency must be a string, got {type(dependency).__name__}")  # ruff: ignore[type-check-without-type-error]
         try:
             Requirement(dependency)
         except InvalidRequirement as e:
@@ -1314,7 +1314,7 @@ def parse_pep723_metadata(python_file_content: str) -> list[str]:
         raise ValueError(f"Failed to parse PEP 723 TOML metadata: {e}") from e
 
     if not isinstance(dependencies, list):
-        raise ValueError(f"PEP 723 dependencies must be a list, got {type(dependencies).__name__}")  # noqa: TRY004
+        raise ValueError(f"PEP 723 dependencies must be a list, got {type(dependencies).__name__}")  # ruff: ignore[type-check-without-type-error]
     validate_python_dependencies(dependencies)
     return dependencies
 
@@ -1694,7 +1694,7 @@ def validate_metadata_in_plugin_archive(zip_data: bytes, metadata_path: Path, me
                 (".dylib", PLATFORM_MACOS_INTEL),
             ]
             for ext, platform in extensions:
-                if platform in metadata.plugin.platforms:  # noqa: SIM102
+                if platform in metadata.plugin.platforms:  # ruff: ignore[collapsible-if]
                     if not does_plugin_path_exist_in_plugin_archive(
                         zip_data, plugin_root, metadata.plugin.entry_point + ext
                     ):
@@ -1714,7 +1714,7 @@ def validate_metadata_in_plugin_archive(zip_data: bytes, metadata_path: Path, me
             logger.debug("Missing native entry point file: %s", metadata.plugin.entry_point)
             raise ValueError(f"Binary plugin file not found in archive: '{metadata.plugin.entry_point}'")
 
-    if metadata.plugin.logo_path:  # noqa: SIM102
+    if metadata.plugin.logo_path:  # ruff: ignore[collapsible-if]
         if not does_plugin_path_exist_in_plugin_archive(zip_data, plugin_root, metadata.plugin.logo_path):
             logger.debug("Missing logo file: %s", metadata.plugin.logo_path)
             raise ValueError(f"Logo file not found in archive: '{metadata.plugin.logo_path}'")

@@ -54,7 +54,7 @@ class ConfigStore:
         _make_private(self._config_dir)
         _make_private(self._config_file)
         try:
-            with open(self._config_file, "r", encoding="utf-8") as f:
+            with open(self._config_file, encoding="utf-8") as f:
                 return json.load(f)
         except (json.JSONDecodeError, OSError):
             return None
