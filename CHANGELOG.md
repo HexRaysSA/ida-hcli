@@ -18,6 +18,7 @@
 - Keep the existing local file when a download fails
 - `hcli plugin install` from a URL, `.zip` file, or directory no longer fails with "ambiguous plugin reference" when a repository lists another plugin with the same name
 - `hcli plugin search NAME` shows one plugin when more than one repository lists it with the same host
+- hcli prints an error trace only for an unexpected error, and prints it once instead of twice. Set `HCLI_DEBUG=1` to see the trace of any error
 
 ## [0.30.0] - 2026-12-15
 
