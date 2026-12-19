@@ -610,10 +610,11 @@ def install_ida(installer: Path, install_dir: Path):
 
     product = IdaProduct.from_installer_filename(installer.name)
 
-    install_dir.mkdir(parents=True, exist_ok=False)
+    current_os = get_os()
+    if current_os != "windows":
+        install_dir.mkdir(parents=True, exist_ok=False)
 
     try:
-        current_os = get_os()
         if current_os == "mac":
             _install_ida_mac(installer, install_dir, product)
         elif current_os == "linux":
