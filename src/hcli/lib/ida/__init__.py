@@ -9,6 +9,7 @@ import re
 import shutil
 import struct
 import subprocess
+import sys
 import tempfile
 from dataclasses import dataclass
 from functools import total_ordering
@@ -31,7 +32,7 @@ from hcli.lib.ida.running import (
 )
 from hcli.lib.ida.version import parse_version_from_ida_binary
 from hcli.lib.util.io import NoSpaceError, check_free_space, get_hcli_display_command, get_os
-from hcli.lib.venv import PARENT_PYTHON_ENV_VARS, resolve_user_virtual_env
+from hcli.lib.venv import PARENT_PYTHON_ENV_VARS, get_path_without_hcli_environment, resolve_user_virtual_env
 
 logger = logging.getLogger(__name__)
 
@@ -1306,9 +1307,14 @@ def _run_ida_batch_script(idat_path: Path, src: str, env: dict[str, str] | None 
 
             return json.loads(line[len("__hcli__:") :])
 
-        log_tail = "\n".join(log_text.splitlines()[-20:])
-        if log_tail:
-            raise RuntimeError(f"failed to invoke idat: could not find expected lines in log output:\n{log_tail}")
+        logger.debug(f"idat log: {log_text}")
+
+        log_lines = log_text.splitlines()
+        # IDAPython reports why it did not start in the first lines of the log.
+        idapython_lines = [line for line in log_lines[:-20] if "IDAPython" in line]
+        log_excerpt = "\n".join(idapython_lines + log_lines[-20:])
+        if log_excerpt:
+            raise RuntimeError(f"failed to invoke idat: could not find expected lines in log output:\n{log_excerpt}")
 
         raise RuntimeError("failed to invoke idat: could not find expected lines in log output")
 
@@ -1320,8 +1326,14 @@ def _clean_env_for_idat() -> dict[str, str]:
     user_venv = resolve_user_virtual_env()
 
     env = os.environ.copy()
-    for key in ("VIRTUAL_ENV", "PATH", *PARENT_PYTHON_ENV_VARS):
+    for key in ("VIRTUAL_ENV", *PARENT_PYTHON_ENV_VARS):
         env.pop(key, None)
+
+    # IDAPython 9.6 searches PATH for python3 when no Python is configured,
+    # so idat must see the user's PATH, without the environment that runs HCLI.
+    path = get_path_without_hcli_environment(env.pop("PATH", ""), Path(sys.prefix))
+    if path:
+        env["PATH"] = path
 
     if user_venv is not None:
         # we pass this along so idat can recognize the current virtualenv
