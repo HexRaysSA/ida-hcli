@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import importlib
 import json
 import os
 import sys
@@ -267,6 +268,7 @@ def test_ida_plugin_install_upgrades_when_already_installed(monkeypatch: pytest.
         assert id(ctx.obj) in group_obj_ids
         calls.append(kwargs)
 
+    monkeypatch.setattr(importlib.import_module("hcli.commands.mcp.install"), "get_installed_plugin_records", list)
     monkeypatch.setattr(plugin_group, "callback", click.pass_context(fake_group))
     monkeypatch.setattr(install_plugin, "callback", click.pass_context(fake_install))
 
