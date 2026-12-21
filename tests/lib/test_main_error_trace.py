@@ -33,7 +33,10 @@ def run_failing_command(error: Exception):
         (RuntimeError("boom"), "Unexpected error: boom", 1),
     ],
 )
-def test_only_unexpected_error_shows_traceback(error, message, tracebacks):
+def test_only_unexpected_error_shows_traceback(monkeypatch, error, message, tracebacks):
+    # CI runs the tests with HCLI_DEBUG=1
+    monkeypatch.setattr(main_module.ENV, "HCLI_DEBUG", False)
+
     result = run_failing_command(error)
 
     assert result.exit_code == 1
