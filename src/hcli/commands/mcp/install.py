@@ -481,7 +481,7 @@ def _find_registered_server(agent: Agent, scope: Scope) -> RegisteredServer | No
 
 
 def _get_online_plugin_removal(agent: Agent) -> list[str] | None:
-    """Get the command that turns off the agent plugin, which needs uv and network access."""
+    """Get the command that turns off the agent plugin, which starts its own server."""
     if agent.command == "claude":
         value = _query_json(agent, ["plugin", "list", "--json"])
         for item in value if isinstance(value, list) else []:
@@ -505,7 +505,7 @@ def _turn_off_online_plugin(agent: Agent) -> None:
         return
     action = args[1]
     confirmed = questionary.confirm(
-        f"The online IDA MCP plugin of {agent.name} needs network access. {action.capitalize()} it?",
+        f"{agent.name} already has the IDA MCP plugin, which would run a second server. {action.capitalize()} it?",
         default=True,
         style=cli.SELECT_STYLE,
     ).ask()

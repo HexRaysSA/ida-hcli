@@ -82,7 +82,7 @@ Pass `--repo` with the path to a [plugin bundle](../reference/plugin-bundle-spec
 
 This needs neither uv nor git. HCLI installs the server into IDA's Python environment and adds it to the MCP configuration of Claude Code, Codex CLI, or GitHub Copilot CLI under the name `ida`. For other agents, HCLI prints the configuration to add. The entry contains the path of the server and the current values of `IDAUSR` and `IDAPYTHON_VENV_EXECUTABLE`, so run the command again after you change IDA's Python environment.
 
-The IDA MCP plugin of the agent starts the server through uv, which needs network access. If it is installed, HCLI offers to turn it off.
+If the IDA MCP plugin of the agent is installed, HCLI offers to turn it off. Otherwise the agent runs a second server, whose version can differ from the version of the plugin in IDA.
 
 ## Plugin repositories
 
