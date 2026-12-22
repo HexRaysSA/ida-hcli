@@ -160,7 +160,7 @@ def test_editable_plugin_keeps_source(plugins, monkeypatch, fail):
         nexus.symlink_to(source, target_is_directory=True)
     except OSError:
         pytest.skip("symlinks unavailable")
-    removed_pth = []
+    removed_pth: list[str] = []
     monkeypatch.setattr(mcp_install, "_remove_editable_pth_file", removed_pth.append)
 
     def install(**kwargs):
