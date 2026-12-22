@@ -4,35 +4,52 @@ from __future__ import annotations
 
 import json
 import logging
+import os
 import shutil
 import subprocess
 import tempfile
 from collections.abc import Generator
 from contextlib import contextmanager
 from dataclasses import dataclass
-from pathlib import Path
+from pathlib import Path, PureWindowsPath
 from typing import Any, Literal
 
 import questionary
 import rich_click as click
+from rich.markup import escape
 
+from hcli.commands.ida.python._common import get_python_exe
 from hcli.commands.plugin.install import install_plugin
 from hcli.lib.console import console, print_json, stderr_console
 from hcli.lib.constants import cli
+from hcli.lib.ida.plugin import get_metadata_from_plugin_archive, get_python_dependencies_from_plugin_archive
 from hcli.lib.ida.plugin.components import walk_component_tree_from_directory
-from hcli.lib.ida.plugin.exceptions import PluginInUseError
+from hcli.lib.ida.plugin.context import IDAEnvironment, InstallContext
+from hcli.lib.ida.plugin.exceptions import PluginInstallationError, PluginInUseError
 from hcli.lib.ida.plugin.install import (
     _remove_editable_pth_file,
     find_installed_plugin_in,
     get_installed_plugin_records,
+    install_python_dependencies,
     is_file_in_use_error,
 )
+from hcli.lib.ida.plugin.repo.bundle import PluginBundleRepo, is_plugin_bundle
 from hcli.lib.ida.plugin.resolve import get_requirements
+from hcli.lib.ida.python import (
+    CantInstallPackagesError,
+    ProbeError,
+    PythonNotFoundError,
+    get_script_info,
+    render_script_not_found,
+)
 from hcli.lib.ida.python.environment import get_system
 
 logger = logging.getLogger(__name__)
 
 PLUGIN_ID = "ida-mcp@HexRaysSA"
+SERVER_NAME = "ida"
+# Agents whose `mcp` command adds a server to their configuration.
+REGISTRATION_AGENTS = ("claude", "codex", "copilot")
 
 
 Scope = Literal["local", "global"]
@@ -177,7 +194,8 @@ def _run(agent: Agent, args: list[str], *, capture: bool = False) -> subprocess.
 
 
 def _run_checked(agent: Agent, args: list[str]) -> None:
-    console.print(f"[dim]> {Path(agent.executable).stem} {' '.join(args)}[/dim]")
+    command = " ".join([Path(agent.executable).stem, *args])
+    console.print(f"[dim]> {escape(command)}[/dim]")
     result = _run(agent, args)
     if result.returncode != 0:
         raise click.ClickException(f"{agent.command} exited with status {result.returncode}")
@@ -369,23 +387,169 @@ def _install_agent(agent: Agent, scope: Scope) -> None:
         raise click.ClickException(f"unsupported agent: {agent.name}")
 
 
-def _print_mcp_json() -> None:
+def _install_bundle_python_dependencies(repo: Path) -> None:
+    """Install the Python dependencies of the bundled plugin, including the MCP server.
+
+    `plugin install` skips them when the plugin itself is up to date, but IDA's
+    Python can still lack them, for example after a change of its environment.
+
+    Raises:
+        click.ClickException: when pip cannot install them, for example because the
+            installed plugin needs a newer server than the bundle has.
+    """
+    from hcli.commands.plugin import resolve_bundle_install_context
+
+    bundle = PluginBundleRepo(repo)
+    try:
+        env = IDAEnvironment.from_current()
+        name, archive = bundle.fetch_compatible_plugin_from_spec("ida-mcp", env.platform, env.ida_version)
+        _, metadata = get_metadata_from_plugin_archive(archive, name)
+        dependencies = get_python_dependencies_from_plugin_archive(archive, metadata)
+        with resolve_bundle_install_context(bundle, InstallContext(env=env), name) as install_ctx:
+            install_python_dependencies(dependencies, install_ctx)
+    except (CantInstallPackagesError, PluginInstallationError, PythonNotFoundError) as e:
+        raise click.ClickException(f"Could not install the MCP server from the plugin bundle: {e}") from e
+    finally:
+        bundle.close()
+
+
+def _find_installed_server() -> Path:
+    """Find the `ida-mcp` script that the plugin bundle installed into IDA's Python.
+
+    Raises:
+        click.ClickException: when the script is not installed.
+    """
+    try:
+        info = get_script_info(get_python_exe(), "ida-mcp")
+    except ProbeError as e:
+        raise click.ClickException(str(e)) from e
+    if info.path is None:
+        raise click.ClickException(
+            f"{render_script_not_found(info)}\n\n"
+            "The plugin bundle does not contain the MCP server. "
+            "Use the ida-mcp-offline archive of an ida-mcp release."
+        )
+    return info.path
+
+
+def _get_server_environment() -> dict[str, str]:
+    """Variables that the server needs to find the IDA setup that the bundle was installed into.
+
+    Agents do not pass their whole environment to MCP servers.
+    """
+    names = ("IDAUSR", "IDAPYTHON_VENV_EXECUTABLE")
+    return {name: value for name in names if (value := os.environ.get(name))}
+
+
+@dataclass(frozen=True)
+class RegisteredServer:
+    command: str
+    args: tuple[str, ...]
+
+    @property
+    def is_ida_mcp(self) -> bool:
+        # PureWindowsPath splits at both separators.
+        return PureWindowsPath(self.command).stem.casefold() == "ida-mcp" or "ida-mcp" in self.args
+
+
+def _find_registered_server(agent: Agent, scope: Scope) -> RegisteredServer | None:
+    """Find the server that the agent's own configuration has under our name."""
+    if agent.command == "claude":
+        fields: dict[str, str] = {}
+        for line in (_query_text(agent, ["mcp", "get", SERVER_NAME]) or "").splitlines():
+            key, separator, value = line.strip().partition(": ")
+            if separator:
+                fields.setdefault(key, value)
+        # Claude shows the server of the narrowest scope only.
+        if not fields.get("Scope", "").startswith("Local" if scope == "local" else "User"):
+            return None
+        return RegisteredServer(fields.get("Command", ""), tuple(fields.get("Args", "").split()))
+
+    document = _query_json(agent, ["mcp", "get", SERVER_NAME, "--json"])
+    if not isinstance(document, dict):
+        return None
+    if agent.command == "copilot":
+        server = document.get(SERVER_NAME)
+        if not isinstance(server, dict) or server.get("source") != "user":
+            return None
+    else:
+        server = document.get("transport")
+        if not isinstance(server, dict):
+            return None
+    # A remote server has no command.
+    return RegisteredServer(str(server.get("command", "")), tuple(map(str, server.get("args") or ())))
+
+
+def _get_online_plugin_removal(agent: Agent) -> list[str] | None:
+    """Get the command that turns off the agent plugin, which needs uv and network access."""
+    if agent.command == "claude":
+        value = _query_json(agent, ["plugin", "list", "--json"])
+        for item in value if isinstance(value, list) else []:
+            if isinstance(item, dict) and item.get("id") == PLUGIN_ID and item.get("enabled"):
+                return ["plugin", "disable", PLUGIN_ID, "--scope", str(item.get("scope", "user"))]
+    elif agent.command == "codex":
+        value = _query_json(agent, ["plugin", "list", "--json"])
+        if isinstance(value, dict) and _has_named_item(value.get("installed"), PLUGIN_ID):
+            return ["plugin", "remove", PLUGIN_ID]
+    elif agent.command == "copilot":
+        listing = _query_text(agent, ["plugin", "list"]) or ""
+        enabled = "\n".join(line for line in listing.splitlines() if "[disabled]" not in line)
+        if _has_named_line(enabled, "ida-mcp"):
+            return ["plugin", "disable", "ida-mcp"]
+    return None
+
+
+def _turn_off_online_plugin(agent: Agent) -> None:
+    args = _get_online_plugin_removal(agent)
+    if args is None:
+        return
+    action = args[1]
+    confirmed = questionary.confirm(
+        f"The online IDA MCP plugin of {agent.name} needs network access. {action.capitalize()} it?",
+        default=True,
+        style=cli.SELECT_STYLE,
+    ).ask()
+    if confirmed is None:
+        raise click.Abort()
+    if confirmed:
+        _run_checked(agent, args)
+    else:
+        stderr_console.print(f"[yellow]{agent.name} will have two IDA MCP servers.[/yellow]")
+
+
+def _register_server(agent: Agent, scope: Scope, server: Path) -> None:
+    """Add the installed server to the agent's MCP configuration, replacing an earlier ida-mcp entry.
+
+    Raises:
+        click.ClickException: when another server uses the name, or the agent reports an error.
+    """
+    scope_args = ["--scope", "local" if scope == "local" else "user"] if agent.command == "claude" else []
+
+    registered = _find_registered_server(agent, scope)
+    if registered is not None:
+        if not registered.is_ida_mcp:
+            raise click.ClickException(
+                f"{agent.name} already has another MCP server with the name '{SERVER_NAME}'. "
+                f"Remove it with `{agent.command} mcp remove {SERVER_NAME}`, then run this command again."
+            )
+        _run_checked(agent, ["mcp", "remove", *scope_args, SERVER_NAME])
+
+    env_args = [arg for name, value in _get_server_environment().items() for arg in ("--env", f"{name}={value}")]
+    command = [str(server), "stdio", f"--agent={agent.command}"]
+    _run_checked(agent, ["mcp", "add", *scope_args, SERVER_NAME, *env_args, "--", *command])
+
+
+def _print_mcp_json(server: Path | None = None) -> None:
     """Print the configuration to stdout, keeping the guidance around it on stderr."""
+    config: dict[str, Any]
+    if server is None:
+        config = {"command": "uvx", "args": ["--exclude-newer=1s", "ida-mcp", "stdio"]}
+    else:
+        config = {"command": str(server), "args": ["stdio"]}
+        if environment := _get_server_environment():
+            config["env"] = environment
     stderr_console.print("Add the following to your agent's MCP configuration, then restart it:")
-    print_json(
-        {
-            "mcpServers": {
-                "ida": {
-                    "command": "uvx",
-                    "args": [
-                        "--exclude-newer=1s",
-                        "ida-mcp",
-                        "stdio",
-                    ],
-                }
-            }
-        }
-    )
+    print_json({"mcpServers": {SERVER_NAME: config}})
 
 
 @contextmanager
@@ -452,7 +616,7 @@ def _migrate_nexus_plugin() -> Generator[None, None, None]:
             logger.warning("Nexus was replaced, but its backup could not be removed: %s", backup_dir)
 
 
-def _install_ida_plugin(ctx: click.Context) -> None:
+def _install_ida_plugin(ctx: click.Context, repo: Path | None = None) -> None:
     # `plugin@url` references resolve through the repository state that the
     # `plugin` group callback builds, and `mcp` bypasses that group. Run it
     # here, exactly as `hcli plugin install` would, so the two stay in sync.
@@ -460,7 +624,7 @@ def _install_ida_plugin(ctx: click.Context) -> None:
 
     with click.Context(plugin_group, info_name="plugin", parent=ctx, obj={}) as plugin_ctx:
         plugin_ctx.invoked_subcommand = "install"
-        plugin_ctx.invoke(plugin_group)
+        plugin_ctx.invoke(plugin_group, repo=str(repo) if repo else None)
         # `upgrade=True`: this command is the entry point users re-run to (re)wire
         # an agent, so an already-installed ida-mcp must upgrade in place rather
         # than abort before the agent integration below ever runs.
@@ -475,12 +639,29 @@ def _install_ida_plugin(ctx: click.Context) -> None:
             )
 
 
+def _validate_bundle(ctx: click.Context, param: click.Parameter, value: Path | None) -> Path | None:
+    if value is not None and not is_plugin_bundle(value):
+        raise click.BadParameter(f"{value} is not a plugin bundle", ctx, param)
+    return value
+
+
 @click.command()
+@click.option(
+    "--repo",
+    type=click.Path(exists=True, path_type=Path),
+    callback=_validate_bundle,
+    help="Install from a plugin bundle (.zip or extracted directory), without network access, uv, or git.",
+)
 @click.pass_context
-def install(ctx: click.Context) -> None:
+def install(ctx: click.Context, repo: Path | None) -> None:
     """Install IDA MCP for Claude, Codex, Copilot, Antigravity, Pi, Oh My Pi, or OpenCode."""
-    _install_ida_plugin(ctx)
-    _require_uv()
+    _install_ida_plugin(ctx, repo)
+    server: Path | None = None
+    if repo is None:
+        _require_uv()
+    else:
+        _install_bundle_python_dependencies(repo)
+        server = _find_installed_server()
 
     agents = _find_agents()
     if not agents:
@@ -489,7 +670,7 @@ def install(ctx: click.Context) -> None:
         stderr_console.print(
             "[yellow]No supported agent command found on PATH (claude, codex, copilot, agy, pi, omp, or opencode).[/yellow]"
         )
-        _print_mcp_json()
+        _print_mcp_json(server)
         return
 
     choices = [questionary.Choice(f"{agent.name} ({Path(agent.executable).name})", value=agent) for agent in agents]
@@ -503,12 +684,17 @@ def install(ctx: click.Context) -> None:
         raise click.Abort()
 
     if selected == "manual":
-        _print_mcp_json()
+        _print_mcp_json(server)
         return
 
-    # Only the agent integrations need git, and only once an agent is chosen:
-    # asking for a scope first would strand the user behind a fixable error.
-    _require_git()
+    if server is None:
+        # Only the agent integrations need git, and only once an agent is chosen:
+        # asking for a scope first would strand the user behind a fixable error.
+        _require_git()
+    elif selected.command not in REGISTRATION_AGENTS:
+        stderr_console.print(f"[yellow]hcli cannot configure {selected.name} from a plugin bundle.[/yellow]")
+        _print_mcp_json(server)
+        return
 
     scope: Scope = "global"
     if selected.supports_local:
@@ -525,7 +711,11 @@ def install(ctx: click.Context) -> None:
             raise click.Abort()
         scope = chosen_scope
 
-    _install_agent(selected, scope)
+    if server is None:
+        _install_agent(selected, scope)
+    else:
+        _turn_off_online_plugin(selected)
+        _register_server(selected, scope, server)
     scope_text = " in this repository" if scope == "local" else " for the current user"
     console.print(f"[green]Installed[/green] IDA MCP for [blue]{selected.name}[/blue]{scope_text}.")
     if selected.command == "opencode":

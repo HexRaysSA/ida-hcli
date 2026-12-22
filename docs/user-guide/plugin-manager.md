@@ -72,6 +72,18 @@ If your Python setup works but does not match the recommended configuration, pas
 
 HCLI keeps a backup of the standalone plugin until MCP installation succeeds and restores it if installation fails or is cancelled. This does not roll back Python package changes. If another installed plugin explicitly depends on the standalone Nexus plugin, automatic replacement stops; update Nexus separately with `hcli plugin upgrade ida-nexus`, then use `hcli plugin install --upgrade ida-mcp@https://github.com/HexRaysSA/ida-mcp` to keep both plugins.
 
+### Without network access
+
+Pass `--repo` with the path to a [plugin bundle](../reference/plugin-bundle-spec.md) that contains the plugin and the MCP server, such as the unpacked `ida-mcp-offline` archive of an [ida-mcp release](https://github.com/HexRaysSA/ida-mcp/releases):
+
+```console
+❯ hcli mcp install --repo ./ida-mcp-offline-<version>
+```
+
+This needs neither uv nor git. HCLI installs the server into IDA's Python environment and adds it to the MCP configuration of Claude Code, Codex CLI, or GitHub Copilot CLI under the name `ida`. For other agents, HCLI prints the configuration to add. The entry contains the path of the server and the current values of `IDAUSR` and `IDAPYTHON_VENV_EXECUTABLE`, so run the command again after you change IDA's Python environment.
+
+The IDA MCP plugin of the agent starts the server through uv, which needs network access. If it is installed, HCLI offers to turn it off.
+
 ## Plugin repositories
 
 HCLI fetches plugins from named repositories. Two are configured by default:
