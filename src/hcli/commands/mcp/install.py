@@ -14,6 +14,7 @@ from dataclasses import dataclass
 from pathlib import Path, PureWindowsPath
 from typing import Any, Literal
 
+import httpx
 import questionary
 import rich_click as click
 from rich.markup import escape
@@ -655,7 +656,16 @@ def _validate_bundle(ctx: click.Context, param: click.Parameter, value: Path | N
 @click.pass_context
 def install(ctx: click.Context, repo: Path | None) -> None:
     """Install IDA MCP for Claude, Codex, Copilot, Antigravity, Pi, Oh My Pi, or OpenCode."""
-    _install_ida_plugin(ctx, repo)
+    try:
+        _install_ida_plugin(ctx, repo)
+    except click.Abort as e:
+        if isinstance(e.__context__, (httpx.ConnectError, httpx.TimeoutException)):
+            console.print(
+                "To install without network access, use `hcli mcp install --repo PATH` "
+                "with an ida-mcp-offline archive.",
+                highlight=False,
+            )
+        raise
     server: Path | None = None
     if repo is None:
         _require_uv()

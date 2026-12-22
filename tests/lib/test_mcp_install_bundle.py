@@ -9,6 +9,7 @@ import zipfile
 from pathlib import Path
 from types import SimpleNamespace
 
+import httpx
 import pytest
 import rich_click as click
 from click.testing import CliRunner
@@ -299,3 +300,20 @@ def test_reports_server_that_pip_cannot_install(monkeypatch, server_bundle):
     monkeypatch.setattr(mcp_install, "install_python_dependencies", install)
     with pytest.raises(click.ClickException, match="conflicting dependencies"):
         mcp_install._install_bundle_python_dependencies(server_bundle)
+
+
+@pytest.mark.parametrize(
+    ("error", "hint"),
+    [(httpx.ConnectError("offline"), True), (httpx.ConnectTimeout("offline"), True), (ValueError("other"), False)],
+)
+def test_suggests_bundle_when_network_is_unavailable(monkeypatch, error, hint):
+    def fail(ctx, repo):
+        try:
+            raise error
+        except type(error):
+            raise click.Abort()
+
+    monkeypatch.setattr(mcp_install, "_install_ida_plugin", fail)
+    result = CliRunner().invoke(mcp_install.install, [])
+    assert result.exit_code == 1
+    assert ("--repo" in result.output) is hint
