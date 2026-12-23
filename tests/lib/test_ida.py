@@ -17,6 +17,7 @@ from hcli.env import ENV
 from hcli.lib.ida import (
     IdaProduct,
     MissingCurrentInstallationDirectory,
+    _clean_env_for_idat,
     _is_ida_install_dir_name,
     _prepare_headless_ida_user_dir,
     detect_binary_arch,
@@ -384,6 +385,16 @@ def test_detect_binary_arch(tmp_path, header, expected):
     binary.write_bytes(header)
 
     assert detect_binary_arch(binary) == expected
+
+
+def test_clean_env_for_idat_keeps_path(tmp_path, monkeypatch):
+    monkeypatch.setenv("PATH", str(tmp_path))
+    monkeypatch.setenv("PYTHONHOME", "/some/python")
+
+    env = _clean_env_for_idat()
+
+    assert env["PATH"] == str(tmp_path)
+    assert "PYTHONHOME" not in env
 
 
 def test_prepare_headless_ida_user_dir_copies_only_required_files(tmp_path):

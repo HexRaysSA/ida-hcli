@@ -31,7 +31,7 @@ from hcli.lib.ida.running import (
 )
 from hcli.lib.ida.version import parse_version_from_ida_binary
 from hcli.lib.util.io import NoSpaceError, check_free_space, get_hcli_display_command, get_os
-from hcli.lib.venv import PARENT_PYTHON_ENV_VARS, resolve_user_virtual_env
+from hcli.lib.venv import PARENT_PYTHON_ENV_VARS, get_path_without_hcli_venv, resolve_user_virtual_env
 
 logger = logging.getLogger(__name__)
 
@@ -1326,8 +1326,12 @@ def _clean_env_for_idat() -> dict[str, str]:
     user_venv = resolve_user_virtual_env()
 
     env = os.environ.copy()
-    for key in ("VIRTUAL_ENV", "PATH", *PARENT_PYTHON_ENV_VARS):
+    for key in ("VIRTUAL_ENV", *PARENT_PYTHON_ENV_VARS):
         env.pop(key, None)
+
+    # IDA 9.6+ uses the first Python on PATH unless the user selected another one.
+    if "PATH" in env:
+        env["PATH"] = get_path_without_hcli_venv(env["PATH"])
 
     if user_venv is not None:
         # we pass this along so idat can recognize the current virtualenv

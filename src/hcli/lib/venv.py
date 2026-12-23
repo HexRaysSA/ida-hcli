@@ -362,6 +362,24 @@ def find_candidate_virtual_envs() -> list[VenvCandidate]:
     return candidates
 
 
+def get_path_without_hcli_venv(path: str) -> str:
+    """Remove the virtual environments that HCLI itself runs in from a `$PATH` value.
+
+    These are the current process venv and uv cache overlays.
+    """
+    hcli_prefix = Path(sys.prefix).resolve()
+    entries = []
+    for entry in path.split(os.pathsep):
+        venv_root = Path(entry).parent
+        if (venv_root / "pyvenv.cfg").is_file() and (
+            venv_root.resolve() == hcli_prefix or is_uv_cache_virtual_env(venv_root)
+        ):
+            continue
+        entries.append(entry)
+
+    return os.pathsep.join(entries)
+
+
 def resolve_user_virtual_env() -> Path | None:
     """Resolve the user's activated virtual environment.
 
