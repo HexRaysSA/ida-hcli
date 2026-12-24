@@ -151,7 +151,7 @@ Plugins are written to `$IDAUSR/plugins`, which is typically `~/.idapro/plugins`
 - `-U`/`--upgrade` upgrades the plugin in place when it is already installed. Without it, the install fails. When the installed version is the same or newer, HCLI prints `Already installed` and makes no changes, so a script can run the same command again.
 - `-e`/`--editable` installs a local plugin directory as a symlink in `$IDAUSR/plugins/`. Changes to the source directory take effect the next time IDA loads the plugin.
 
-`hcli plugin status --skip-upgrade-check` lists the installed plugins and does not check the repositories for newer versions. `hcli plugin status --json` and `hcli plugin search --json` write JSON to stdout for scripts. In a list of search results, `downloads_recent` is the number of downloads in the last 30 days, or `null` when it is not known.
+`hcli plugin status --skip-upgrade-check` lists the installed plugins and does not check the repositories for newer versions. `hcli plugin status --json` and `hcli plugin search --json` write JSON to stdout for scripts. In a list of search results, `recent_downloads` is the number of downloads in the last 30 days, or `null` when it is not known.
 
 ### Plugin settings
 
