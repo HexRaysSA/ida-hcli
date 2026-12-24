@@ -5,7 +5,7 @@ import io
 import json
 import threading
 import zipfile
-from collections.abc import Iterator
+from collections.abc import Generator
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
@@ -41,7 +41,7 @@ def make_plugins(*identities: tuple[str, str, str]) -> list[Plugin]:
 
 
 @contextlib.contextmanager
-def serve_response(status: int, body: bytes) -> Iterator[str]:
+def serve_response(status: int, body: bytes) -> Generator[str, None, None]:
     class Handler(BaseHTTPRequestHandler):
         def do_GET(self) -> None:
             self.send_response(status if self.path == "/api/plugins/community/stats" else 404)
