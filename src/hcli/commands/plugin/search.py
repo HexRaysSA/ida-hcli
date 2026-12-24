@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import itertools
 import logging
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from typing import Any
 
 import httpx
@@ -126,11 +126,6 @@ class KeywordQueryResult(BaseModel):
 
 def no_repo(plugin: Plugin) -> str | None:
     """repo_of for a single repository (--repo), where naming it would be noise."""
-    return None
-
-
-def no_downloads(plugin: Plugin) -> int | None:
-    """downloads_of when the download counts are not available."""
     return None
 
 
@@ -582,27 +577,25 @@ def get_merged_plugins(
     )
 
 
-def get_download_counter(
+def get_recent_downloads(
     plugins: list[Plugin],
     repo_of: Callable[[Plugin], str | None],
     api_url: str = ENV.HCLI_API_URL,
-) -> Callable[[Plugin], int | None]:
-    """Look up the recent downloads of community plugins, or no_downloads when the counts are not available."""
-    if not any(repo_of(plugin) == COMMUNITY_REPO_NAME for plugin in plugins):
-        return no_downloads
+) -> dict[tuple[str, str], int]:
+    """The recent downloads of each community plugin by name and host, or nothing when the counts are not available."""
+    community = [(plugin.name, plugin.host) for plugin in plugins if repo_of(plugin) == COMMUNITY_REPO_NAME]
+    if not community:
+        return {}
 
     try:
         stats = fetch_plugin_download_stats(api_url)
     except (httpx.HTTPError, httpx.InvalidURL, ValidationError) as e:
         logger.debug("no plugin download counts: %s", e)
-        return no_downloads
+        return {}
 
-    def downloads_of(plugin: Plugin) -> int | None:
-        if repo_of(plugin) != COMMUNITY_REPO_NAME:
-            return None
-        return stats.get_recent_downloads(plugin.name, plugin.host)
-
-    return downloads_of
+    # The server lists only plugins that have downloads.
+    counts = {(entry.name, entry.host): entry.downloads_recent for entry in stats.plugins}
+    return {identity: counts.get(identity, 0) for identity in community}
 
 
 def collect_keyword_matches(
@@ -612,7 +605,7 @@ def collect_keyword_matches(
     current_platform: str,
     installed_records: list[InstalledPluginRecord],
     repo_of: Callable[[Plugin], str | None] = no_repo,
-    downloads_of: Callable[[Plugin], int | None] = no_downloads,
+    recent_downloads: Mapping[tuple[str, str], int] | None = None,
 ) -> list[KeywordMatchEntry]:
     """Collect the plugins that match `query`, grouped by repository.
 
@@ -621,13 +614,14 @@ def collect_keyword_matches(
     of the full list scrolls off the screen.
     """
     matches: list[KeywordMatchEntry] = []
+    recent_downloads = recent_downloads or {}
 
     def get_sort_key(plugin: Plugin) -> tuple:
         group = get_repository_group_sort_key(repo_of(plugin))
         name = plugin.name.lower()
         if not query:
             return (group, name)
-        return (group, query.lower() not in name, -(downloads_of(plugin) or 0), name)
+        return (group, query.lower() not in name, -recent_downloads.get((plugin.name, plugin.host), 0), name)
 
     for plugin in sorted(plugins, key=get_sort_key):
         if not does_plugin_match_query(query or "", plugin):
@@ -647,7 +641,7 @@ def collect_keyword_matches(
                     installed=False,
                     installed_version=None,
                     upgradable=False,
-                    recent_downloads=downloads_of(plugin),
+                    recent_downloads=recent_downloads.get((plugin.name, plugin.host)),
                 ),
             )
             continue
@@ -669,7 +663,7 @@ def collect_keyword_matches(
                 installed=installed_record is not None,
                 installed_version=installed_version,
                 upgradable=upgradable,
-                recent_downloads=downloads_of(plugin),
+                recent_downloads=recent_downloads.get((plugin.name, plugin.host)),
             ),
         )
 
@@ -684,7 +678,7 @@ def collect_keyword_query_result(
     installed_records: list[InstalledPluginRecord],
     repo_of: Callable[[Plugin], str | None] = no_repo,
     repository_notes: list[str] | None = None,
-    downloads_of: Callable[[Plugin], int | None] = no_downloads,
+    recent_downloads: Mapping[tuple[str, str], int] | None = None,
 ) -> KeywordQueryResult:
     return KeywordQueryResult(
         query=query or None,
@@ -695,7 +689,7 @@ def collect_keyword_query_result(
             current_platform,
             installed_records,
             repo_of=repo_of,
-            downloads_of=downloads_of,
+            recent_downloads=recent_downloads,
         ),
         repository_notes=repository_notes or [],
     )
@@ -816,7 +810,7 @@ def search_plugins(ctx, query: str | None = None, json_output: bool = False) -> 
                 installed_records,
                 repo_of=repo_of,
                 repository_notes=repository_notes,
-                downloads_of=get_download_counter(plugins, repo_of),
+                recent_downloads=get_recent_downloads(plugins, repo_of),
             )
             if json_output:
                 print_json(_dump_result(keyword_result))
