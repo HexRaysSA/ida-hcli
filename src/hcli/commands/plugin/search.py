@@ -7,13 +7,16 @@ import logging
 from collections.abc import Callable, Sequence
 from typing import Any
 
+import httpx
 import rich.table
 import rich_click as click
 import semantic_version
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, ValidationError
 
+from hcli.env import ENV
 from hcli.lib.console import console, print_json
 from hcli.lib.ida import (
+    COMMUNITY_REPO_NAME,
     FailedToDetectIDAVersion,
     MissingCurrentInstallationDirectory,
     explain_failed_to_detect_ida_version,
@@ -28,6 +31,7 @@ from hcli.lib.ida.plugin import (
     Platform,
     parse_plugin_version,
 )
+from hcli.lib.ida.plugin.download_stats import fetch_plugin_download_stats
 from hcli.lib.ida.plugin.exceptions import AmbiguousPluginReferenceError
 from hcli.lib.ida.plugin.install import InstalledPluginRecord, find_installed_plugin_in, get_installed_plugin_records
 from hcli.lib.ida.plugin.reference import (
@@ -107,6 +111,8 @@ class KeywordMatchEntry(BaseModel):
     installed: bool
     installed_version: str | None
     upgradable: bool
+    # None when the count is not known, such as for a private plugin.
+    downloads_recent: int | None = None
 
 
 class KeywordQueryResult(BaseModel):
@@ -120,6 +126,11 @@ class KeywordQueryResult(BaseModel):
 
 def no_repo(plugin: Plugin) -> str | None:
     """repo_of for a single repository (--repo), where naming it would be noise."""
+    return None
+
+
+def no_downloads(plugin: Plugin) -> int | None:
+    """downloads_of when the download counts are not available."""
     return None
 
 
@@ -571,6 +582,29 @@ def get_merged_plugins(
     )
 
 
+def get_download_counter(
+    plugins: list[Plugin],
+    repo_of: Callable[[Plugin], str | None],
+    api_url: str = ENV.HCLI_API_URL,
+) -> Callable[[Plugin], int | None]:
+    """Look up the recent downloads of community plugins, or no_downloads when the counts are not available."""
+    if not any(repo_of(plugin) == COMMUNITY_REPO_NAME for plugin in plugins):
+        return no_downloads
+
+    try:
+        stats = fetch_plugin_download_stats(api_url)
+    except (httpx.HTTPError, httpx.InvalidURL, ValidationError) as e:
+        logger.debug("no plugin download counts: %s", e)
+        return no_downloads
+
+    def downloads_of(plugin: Plugin) -> int | None:
+        if repo_of(plugin) != COMMUNITY_REPO_NAME:
+            return None
+        return stats.get_recent_downloads(plugin.name, plugin.host)
+
+    return downloads_of
+
+
 def collect_keyword_matches(
     plugins: list[Plugin],
     query: str,
@@ -578,10 +612,24 @@ def collect_keyword_matches(
     current_platform: str,
     installed_records: list[InstalledPluginRecord],
     repo_of: Callable[[Plugin], str | None] = no_repo,
+    downloads_of: Callable[[Plugin], int | None] = no_downloads,
 ) -> list[KeywordMatchEntry]:
+    """Collect the plugins that match `query`, grouped by repository.
+
+    In each group, plugins whose name matches come first, then the most
+    downloaded. Without a query, the order is alphabetical, because the start
+    of the full list scrolls off the screen.
+    """
     matches: list[KeywordMatchEntry] = []
 
-    for plugin in sorted(plugins, key=lambda p: (get_repository_group_sort_key(repo_of(p)), p.name.lower())):
+    def get_sort_key(plugin: Plugin) -> tuple:
+        group = get_repository_group_sort_key(repo_of(plugin))
+        name = plugin.name.lower()
+        if not query:
+            return (group, name)
+        return (group, query.lower() not in name, -(downloads_of(plugin) or 0), name)
+
+    for plugin in sorted(plugins, key=get_sort_key):
         if not does_plugin_match_query(query or "", plugin):
             continue
 
@@ -599,6 +647,7 @@ def collect_keyword_matches(
                     installed=False,
                     installed_version=None,
                     upgradable=False,
+                    downloads_recent=downloads_of(plugin),
                 ),
             )
             continue
@@ -620,6 +669,7 @@ def collect_keyword_matches(
                 installed=installed_record is not None,
                 installed_version=installed_version,
                 upgradable=upgradable,
+                downloads_recent=downloads_of(plugin),
             ),
         )
 
@@ -634,6 +684,7 @@ def collect_keyword_query_result(
     installed_records: list[InstalledPluginRecord],
     repo_of: Callable[[Plugin], str | None] = no_repo,
     repository_notes: list[str] | None = None,
+    downloads_of: Callable[[Plugin], int | None] = no_downloads,
 ) -> KeywordQueryResult:
     return KeywordQueryResult(
         query=query or None,
@@ -644,6 +695,7 @@ def collect_keyword_query_result(
             current_platform,
             installed_records,
             repo_of=repo_of,
+            downloads_of=downloads_of,
         ),
         repository_notes=repository_notes or [],
     )
@@ -656,23 +708,29 @@ def render_keyword_query_text(result: KeywordQueryResult, default_repo: str | No
         console.print("[grey69]No plugins found[/grey69]")
         return
 
-    table = rich.table.Table(show_header=False, box=None)
-    table.add_column("name", style="blue")
-    table.add_column("version", style="default")
-    table.add_column("status")
-    table.add_column("repo", style="grey69")
+    has_downloads = any(match.downloads_recent is not None for match in matches)
+    table = rich.table.Table(show_header=has_downloads, header_style="grey69", box=None)
+    table.add_column(style="blue")
+    table.add_column(style="default")
+    table.add_column()
+    if has_downloads:
+        table.add_column("downloads", style="grey69", justify="right", no_wrap=True)
+    table.add_column(style="grey69")
 
     for i, (_, group) in enumerate(itertools.groupby(matches, key=lambda m: m.repo)):
         if i:
             table.add_row()
 
         for match in group:
+            count = "" if match.downloads_recent is None else str(match.downloads_recent)
+            downloads = [count] if has_downloads else []
             label = render_plugin_label(match.name, match.repo, default_repo)
             if not match.compatible:
                 table.add_row(
                     f"[grey69]{label} (incompatible)[/grey69]",
                     f"[grey69]{match.version}[/grey69]",
                     "",
+                    *downloads,
                     match.repository,
                 )
                 continue
@@ -683,7 +741,7 @@ def render_keyword_query_text(result: KeywordQueryResult, default_repo: str | No
             elif match.installed:
                 status = "installed"
 
-            table.add_row(f"[blue]{label}[/blue]", match.version, status, match.repository)
+            table.add_row(f"[blue]{label}[/blue]", match.version, status, *downloads, match.repository)
 
     console.print(table)
 
@@ -758,6 +816,7 @@ def search_plugins(ctx, query: str | None = None, json_output: bool = False) -> 
                 installed_records,
                 repo_of=repo_of,
                 repository_notes=repository_notes,
+                downloads_of=get_download_counter(plugins, repo_of),
             )
             if json_output:
                 print_json(_dump_result(keyword_result))

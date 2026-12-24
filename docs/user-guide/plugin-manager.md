@@ -142,6 +142,8 @@ You'll want to know the HCLI commands:
 ❯ hcli plugin repo list
 ```
 
+When you search with a keyword, HCLI lists the plugins of each repository as a group. In a group, plugins whose name contains the keyword come first, and then the plugins with the most downloads in the last 30 days. Without a keyword, the order is alphabetical. The counts come from the public Hex-Rays API and exist only for the `community` repository. They count downloads, which include upgrades and dependency installs, so a count is higher than the number of users. HCLI does not send your keyword to the API. When HCLI cannot get the counts within a few seconds, it leaves them out and sorts by name after the name matches.
+
 Plugins are written to `$IDAUSR/plugins`, which is typically `~/.idapro/plugins` on Unix-like systems, where IDA Pro will load them the next time the application is opened.
 
 `hcli plugin install` and `hcli plugin upgrade` accept `--no-build-isolation`, which HCLI gives to pip when it installs the plugin's Python dependencies. Use it when a dependency builds from source and needs packages that are already in IDA's Python. `hcli plugin install` also accepts these options:
@@ -149,7 +151,7 @@ Plugins are written to `$IDAUSR/plugins`, which is typically `~/.idapro/plugins`
 - `-U`/`--upgrade` upgrades the plugin in place when it is already installed. Without it, the install fails. When the installed version is the same or newer, HCLI prints `Already installed` and makes no changes, so a script can run the same command again.
 - `-e`/`--editable` installs a local plugin directory as a symlink in `$IDAUSR/plugins/`. Changes to the source directory take effect the next time IDA loads the plugin.
 
-`hcli plugin status --skip-upgrade-check` lists the installed plugins and does not check the repositories for newer versions. `hcli plugin status --json` and `hcli plugin search --json` write JSON to stdout for scripts.
+`hcli plugin status --skip-upgrade-check` lists the installed plugins and does not check the repositories for newer versions. `hcli plugin status --json` and `hcli plugin search --json` write JSON to stdout for scripts. In a list of search results, `downloads_recent` is the number of downloads in the last 30 days, or `null` when it is not known.
 
 ### Plugin settings
 
