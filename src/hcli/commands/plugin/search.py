@@ -112,7 +112,7 @@ class KeywordMatchEntry(BaseModel):
     installed_version: str | None
     upgradable: bool
     # None when the count is not known, such as for a private plugin.
-    downloads_recent: int | None = None
+    recent_downloads: int | None = None
 
 
 class KeywordQueryResult(BaseModel):
@@ -647,7 +647,7 @@ def collect_keyword_matches(
                     installed=False,
                     installed_version=None,
                     upgradable=False,
-                    downloads_recent=downloads_of(plugin),
+                    recent_downloads=downloads_of(plugin),
                 ),
             )
             continue
@@ -669,7 +669,7 @@ def collect_keyword_matches(
                 installed=installed_record is not None,
                 installed_version=installed_version,
                 upgradable=upgradable,
-                downloads_recent=downloads_of(plugin),
+                recent_downloads=downloads_of(plugin),
             ),
         )
 
@@ -708,7 +708,7 @@ def render_keyword_query_text(result: KeywordQueryResult, default_repo: str | No
         console.print("[grey69]No plugins found[/grey69]")
         return
 
-    has_downloads = any(match.downloads_recent is not None for match in matches)
+    has_downloads = any(match.recent_downloads is not None for match in matches)
     table = rich.table.Table(show_header=has_downloads, header_style="grey69", box=None)
     table.add_column(style="blue")
     table.add_column(style="default")
@@ -722,7 +722,7 @@ def render_keyword_query_text(result: KeywordQueryResult, default_repo: str | No
             table.add_row()
 
         for match in group:
-            count = "" if match.downloads_recent is None else str(match.downloads_recent)
+            count = "" if match.recent_downloads is None else str(match.recent_downloads)
             downloads = [count] if has_downloads else []
             label = render_plugin_label(match.name, match.repo, default_repo)
             if not match.compatible:
