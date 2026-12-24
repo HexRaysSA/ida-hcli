@@ -12,7 +12,7 @@ from pathlib import Path
 import pytest
 from fixtures import PLUGINS_DIR
 
-from hcli.commands.plugin.search import collect_keyword_matches, get_download_counter, no_downloads
+from hcli.commands.plugin.search import collect_keyword_matches, get_recent_downloads
 from hcli.lib.ida import COMMUNITY_REPO_NAME, HEXRAYS_REPO_NAME
 from hcli.lib.ida.plugin.repo import Plugin, PluginArchiveIndex
 
@@ -67,9 +67,8 @@ def from_community(plugin: Plugin) -> str:
 
 
 def search_names(plugins: list[Plugin], query: str, downloads: dict[str, int]) -> list[str]:
-    matches = collect_keyword_matches(
-        plugins, query, "9.2", "linux-x86_64", [], downloads_of=lambda p: downloads.get(p.name)
-    )
+    recent_downloads = {(p.name, p.host): downloads[p.name] for p in plugins}
+    matches = collect_keyword_matches(plugins, query, "9.2", "linux-x86_64", [], recent_downloads=recent_downloads)
     return [match.name for match in matches]
 
 
@@ -105,13 +104,13 @@ def test_keyword_search_keeps_repository_groups():
         "linux-x86_64",
         [],
         repo_of=repo_of,
-        downloads_of=lambda p: None if p.name == "alpha" else 10,
+        recent_downloads={(p.name, p.host): 10 for p in plugins if p.name != "alpha"},
     )
 
     assert [match.name for match in matches] == ["alpha", "yara-one", "yara-two", "beta"]
 
 
-def test_download_counter_reads_server_response():
+def test_recent_downloads_reads_server_response():
     plugins = make_plugins(
         ("ida-mcp", "https://github.com/hexrayssa/ida-mcp", "d"),
         ("never-downloaded", "https://github.com/a/never-downloaded", "d"),
@@ -119,12 +118,15 @@ def test_download_counter_reads_server_response():
     expected = {p["name"]: p["downloads_recent"] for p in json.loads(STATS_RESPONSE)["plugins"]}["ida-mcp"]
 
     with serve_response(200, STATS_RESPONSE) as url:
-        downloads_of = get_download_counter(plugins, from_community, url + "/")
+        recent_downloads = get_recent_downloads(plugins, from_community, url + "/")
 
-    assert {p.name: downloads_of(p) for p in plugins} == {"ida-mcp": expected, "never-downloaded": 0}
+    assert recent_downloads == {
+        ("ida-mcp", "https://github.com/hexrayssa/ida-mcp"): expected,
+        ("never-downloaded", "https://github.com/a/never-downloaded"): 0,
+    }
 
 
-def test_download_counter_has_no_count_for_plugins_of_other_repositories():
+def test_recent_downloads_has_no_count_for_plugins_of_other_repositories():
     plugins = make_plugins(
         ("ida-mcp", "https://github.com/hexrayssa/ida-mcp", "d"),
         ("private", "https://github.com/a/private", "d"),
@@ -134,11 +136,9 @@ def test_download_counter_has_no_count_for_plugins_of_other_repositories():
         return HEXRAYS_REPO_NAME if plugin.name == "private" else COMMUNITY_REPO_NAME
 
     with serve_response(200, STATS_RESPONSE) as url:
-        downloads_of = get_download_counter(plugins, repo_of, url)
+        recent_downloads = get_recent_downloads(plugins, repo_of, url)
 
-    counts = {p.name: downloads_of(p) for p in plugins}
-    assert counts["private"] is None
-    assert counts["ida-mcp"]
+    assert list(recent_downloads) == [("ida-mcp", "https://github.com/hexrayssa/ida-mcp")]
 
 
 @pytest.mark.parametrize(("status", "body"), [(503, b""), (200, b"<html>"), (200, b'{"plugins": [{"name": "x"}]}')])
@@ -146,16 +146,14 @@ def test_search_works_without_download_counts(status, body):
     plugins = make_plugins(*KEYWORD_PLUGINS)
 
     with serve_response(status, body) as url:
-        downloads_of = get_download_counter(plugins, from_community, url)
-
-    assert downloads_of is no_downloads
+        assert get_recent_downloads(plugins, from_community, url) == {}
 
 
 def test_search_works_with_a_malformed_api_url():
-    assert get_download_counter(make_plugins(*KEYWORD_PLUGINS), from_community, "http://localhost:xx") is no_downloads
+    assert get_recent_downloads(make_plugins(*KEYWORD_PLUGINS), from_community, "http://localhost:xx") == {}
 
 
 def test_search_works_when_the_server_is_unreachable():
     with serve_response(200, b"") as url:
         pass
-    assert get_download_counter(make_plugins(*KEYWORD_PLUGINS), from_community, url) is no_downloads
+    assert get_recent_downloads(make_plugins(*KEYWORD_PLUGINS), from_community, url) == {}

@@ -16,18 +16,12 @@ class PluginDownloads(BaseModel):
 
 
 class PluginDownloadStats(BaseModel):
+    """The counts by the exact name and host of the repository index.
+
+    The server also lists former names of a plugin, which can differ only in case.
+    """
+
     plugins: list[PluginDownloads]
-
-    def get_recent_downloads(self, name: str, host: str) -> int:
-        """Downloads in the last 30 days. The server lists only plugins that have downloads.
-
-        Matches the exact name and host of the repository index, because the
-        server also lists former names of a plugin that differ only in case.
-        """
-        for plugin in self.plugins:
-            if (plugin.name, plugin.host) == (name, host):
-                return plugin.downloads_recent
-        return 0
 
 
 def fetch_plugin_download_stats(api_url: str) -> PluginDownloadStats:
