@@ -8,6 +8,7 @@
 - Run `hcli plugin search NAME` to see each plugin with that name when the name matches plugins from more than one host
 - Run the install command that hcli prints for a plugin dependency whose name matches plugins from more than one host
 - Run `hcli mcp install` to install IDA MCP for OpenCode when PATH has the `opencode-cli` command of the OpenCode desktop app and no `opencode` command
+- Run `hcli mcp install --repo PATH` to install IDA MCP from a plugin bundle for Claude Code, Codex CLI, or GitHub Copilot CLI without network access, uv, or git
 
 ### Changed
 - Run `hcli plugin search KEYWORD` to see name matches first, then the most downloaded plugins
