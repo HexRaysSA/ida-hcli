@@ -157,3 +157,24 @@ def test_search_works_when_the_server_is_unreachable():
     with serve_response(200, b"") as url:
         pass
     assert get_recent_downloads(make_plugins(*KEYWORD_PLUGINS), from_community, url) == {}
+
+
+def test_search_shows_the_latest_compatible_version():
+    index = PluginArchiveIndex()
+    for version, ida_version in (("1.0.0", "9.0"), ("2.0.0", "9.3")):
+        buf = io.BytesIO()
+        source = PLUGINS_DIR / "plugin1" / "plugin1-v1.0.0.zip"
+        with zipfile.ZipFile(source) as src, zipfile.ZipFile(buf, "w") as dst:
+            for item in src.infolist():
+                data = src.read(item.filename)
+                if item.filename.endswith("ida-plugin.json"):
+                    doc = json.loads(data)
+                    doc["plugin"]["version"] = version
+                    doc["plugin"]["idaVersions"] = [ida_version]
+                    data = json.dumps(doc).encode("utf-8")
+                dst.writestr(item, data)
+        index.index_plugin_archive(buf.getvalue(), f"file:///plugin1-{version}.zip")
+
+    [match] = collect_keyword_matches(index.get_plugins(), "", "9.0", "linux-x86_64", [])
+
+    assert (match.version, match.compatible) == ("1.0.0", True)

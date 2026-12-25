@@ -17,6 +17,7 @@
 - Save a shared or downloaded file whose name starts with a dot as `_<name>`
 
 ### Fixed
+- `hcli plugin search` shows the latest version that works with your IDA, not a newer incompatible one
 - `hcli share get` and `hcli share list` save the requested share, also when another share has the same name and size
 - Keep the existing local file when a download fails
 - `hcli plugin install` from a URL, `.zip` file, or directory no longer fails with "ambiguous plugin reference" when a repository lists another plugin with the same name
