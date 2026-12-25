@@ -656,7 +656,7 @@ def collect_keyword_matches(
         matches.append(
             KeywordMatchEntry(
                 name=latest_metadata.plugin.name,
-                version=latest_metadata.plugin.version,
+                version=latest_compatible_metadata.plugin.version,
                 repository=latest_metadata.plugin.urls.repository,
                 repo=repo,
                 compatible=True,
