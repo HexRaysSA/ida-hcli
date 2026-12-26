@@ -23,6 +23,7 @@
 - `hcli plugin search NAME` shows one plugin when more than one repository lists it with the same host
 - When hcli cannot run `idat` to detect IDA's Python interpreter, the error shows the fatal error that `idat` reported, such as a missing license, instead of "could not find expected lines in log output"
 - hcli prints an error trace only for an unexpected error, and prints it once instead of twice. Set `HCLI_DEBUG=1` to see the trace of any error
+- Detect the Python that IDA 9.6 finds on PATH when no Python is selected for IDA
 
 ## [0.30.0] - 2026-12-15
 

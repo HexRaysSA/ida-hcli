@@ -3,6 +3,7 @@ import os
 import platform
 import re
 import struct
+import subprocess
 import sys
 import types
 from pathlib import Path
@@ -17,8 +18,10 @@ from hcli.env import ENV
 from hcli.lib.ida import (
     IdaProduct,
     MissingCurrentInstallationDirectory,
+    _clean_env_for_idat,
     _is_ida_install_dir_name,
     _prepare_headless_ida_user_dir,
+    _run_ida_batch_script,
     detect_binary_arch,
     find_current_ida_install_directory,
     find_current_ida_platform,
@@ -384,6 +387,33 @@ def test_detect_binary_arch(tmp_path, header, expected):
     binary.write_bytes(header)
 
     assert detect_binary_arch(binary) == expected
+
+
+def test_clean_env_for_idat_keeps_path(tmp_path, monkeypatch):
+    monkeypatch.setenv("PATH", str(tmp_path))
+    monkeypatch.setenv("PYTHONHOME", "/some/python")
+
+    env = _clean_env_for_idat()
+
+    assert env["PATH"] == str(tmp_path)
+    assert "PYTHONHOME" not in env
+
+
+def test_run_ida_batch_script_reports_why_idapython_did_not_start(tmp_path, monkeypatch):
+    def run_idat(cmd, **kwargs):
+        log_path = next(arg[2:] for arg in cmd if arg.startswith("-L"))
+        Path(log_path).write_text("Couldn't initialize IDAPython: No Python was found on PATH.\n", encoding="utf-8")
+        return subprocess.CompletedProcess(cmd, 1, stdout="", stderr="FATAL ERROR: x.py: unknown file extension\n")
+
+    monkeypatch.setattr("hcli.lib.ida.subprocess.run", run_idat)
+
+    with pytest.raises(RuntimeError) as e:
+        _run_ida_batch_script(tmp_path / "idat", "")
+
+    assert str(e.value) == (
+        "failed to invoke idat: Couldn't initialize IDAPython: No Python was found on PATH. "
+        "FATAL ERROR: x.py: unknown file extension"
+    )
 
 
 def test_prepare_headless_ida_user_dir_copies_only_required_files(tmp_path):

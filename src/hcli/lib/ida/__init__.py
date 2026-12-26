@@ -1311,10 +1311,12 @@ def _run_ida_batch_script(idat_path: Path, src: str, env: dict[str, str] | None 
 
         # idat writes a fatal error, such as a missing license, to stderr
         fatal_error = " ".join(result.stderr.split()).rstrip(".")
-        if fatal_error:
-            raise RuntimeError(f"failed to invoke idat: {fatal_error}")
-
         log_lines = log_text.splitlines()
+        if fatal_error:
+            # without IDAPython, the fatal error is that idat cannot run a .py script
+            startup_errors = [line for line in log_lines if "Couldn't initialize IDAPython" in line]
+            raise RuntimeError(f"failed to invoke idat: {' '.join([*startup_errors, fatal_error])}")
+
         # IDAPython reports why it did not start in the first lines of the log.
         idapython_lines = [line for line in log_lines[:-20] if "IDAPython" in line]
         log_excerpt = "\n".join(idapython_lines + log_lines[-20:])
