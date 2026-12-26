@@ -10,13 +10,13 @@ from typing import Literal
 import rich.table
 import rich_click as click
 from pydantic import BaseModel
+from rich.markup import escape
 
-from hcli.lib.console import console, print_json
+from hcli.lib.console import console, print_json, stderr_console
 from hcli.lib.ida import (
     FailedToDetectIDAVersion,
     MissingCurrentInstallationDirectory,
     explain_failed_to_detect_ida_version,
-    explain_missing_current_installation_directory,
     find_current_ida_platform,
     find_current_ida_version,
 )
@@ -190,8 +190,18 @@ def collect_status_report(
     skip_upgrade_check: bool,
     repo_of: Callable[[Plugin], str | None] | None = None,
 ) -> StatusReport:
-    current_platform = find_current_ida_platform()
-    current_ida_version = find_current_ida_version()
+    try:
+        current_platform = find_current_ida_platform()
+        current_ida_version = find_current_ida_version()
+    except MissingCurrentInstallationDirectory as e:
+        # Only the upgrade check needs IDA; the installed plugins are in $IDAUSR.
+        stderr_console.print(f"[yellow]Warning:[/yellow] {escape(str(e))}", soft_wrap=True)
+        stderr_console.print(
+            f"Skipping the upgrade check. Select an installed IDA with: {get_hcli_display_command()} ida set-default PATH",
+            soft_wrap=True,
+        )
+        current_platform = current_ida_version = ""
+        skip_upgrade_check = True
 
     all_records = get_installed_plugin_records()
 
@@ -339,10 +349,6 @@ def get_plugin_status(
             render_status_report_text(
                 report, plugins, show_components=show_components, default_repo=ctx.obj.get("default_plugin_repo")
             )
-
-    except MissingCurrentInstallationDirectory:
-        explain_missing_current_installation_directory(console)
-        raise click.Abort()
 
     except FailedToDetectIDAVersion:
         explain_failed_to_detect_ida_version(console)

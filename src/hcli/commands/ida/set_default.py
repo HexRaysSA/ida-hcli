@@ -3,6 +3,7 @@ from __future__ import annotations
 from pathlib import Path
 
 import rich_click as click
+from rich.markup import escape
 
 from hcli.lib.console import console
 from hcli.lib.ida import (
@@ -27,7 +28,7 @@ def output_current_ida_install_dir() -> None:
     try:
         resolved = resolve_current_ida_install_directory()
     except MissingCurrentInstallationDirectory as e:
-        console.print(f"[yellow]No default IDA installation: {e}[/yellow]")
+        console.print(f"[yellow]No default IDA installation: {escape(str(e))}[/yellow]", soft_wrap=True)
     else:
         console.print(f"[green]Current IDA installation: {resolved.path}[/green] [grey69]({resolved.source})[/grey69]")
 
