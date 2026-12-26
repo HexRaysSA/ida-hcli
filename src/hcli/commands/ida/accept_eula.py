@@ -26,8 +26,8 @@ def accept_eula_command(path: Path | None) -> None:
     if path is None:
         try:
             ida_path = get_ida_path(find_current_ida_install_directory())
-        except MissingCurrentInstallationDirectory:
-            explain_missing_current_installation_directory(console)
+        except MissingCurrentInstallationDirectory as e:
+            explain_missing_current_installation_directory(console, e)
             console.print("\nAvailable installations:")
             for install in find_standard_installations():
                 console.print(f"  - {install}")

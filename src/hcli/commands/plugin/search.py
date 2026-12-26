@@ -852,8 +852,8 @@ def search_plugins(ctx, query: str | None = None, json_output: bool = False) -> 
             print_json({"error": str(e)})
             ctx.exit(1)
 
-    except MissingCurrentInstallationDirectory:
-        explain_missing_current_installation_directory(console)
+    except MissingCurrentInstallationDirectory as e:
+        explain_missing_current_installation_directory(console, e)
         raise click.Abort()
 
     except FailedToDetectIDAVersion:

@@ -1121,7 +1121,9 @@ def resolve_current_ida_install_directory() -> ResolvedInstallDir:
     install_dir = _normalize_install_dir(config.paths.installation_directory)
 
     if not install_dir.exists():
-        raise MissingCurrentInstallationDirectory("ida-config.json invalid: ida-install-dir doesn't exist")
+        raise MissingCurrentInstallationDirectory(
+            f"ida-config.json invalid: ida-install-dir doesn't exist: {config.paths.installation_directory}"
+        )
 
     logger.debug("current IDA installation from ida-config.json: %s", install_dir)
     return ResolvedInstallDir(install_dir, str(get_ida_config_path()))
@@ -1134,8 +1136,10 @@ def find_current_ida_install_directory() -> Path:
     return resolve_current_ida_install_directory().path
 
 
-def explain_missing_current_installation_directory(console: rich.console.Console):
-    console.print("[red]Error[/red]: failed to find the current IDA Pro installation directory.")
+def explain_missing_current_installation_directory(
+    console: rich.console.Console, error: MissingCurrentInstallationDirectory
+) -> None:
+    console.print(f"[red]Error[/red]: {escape(str(error))}", soft_wrap=True)
     console.print("")
     console.print("You can configure this in two ways:")
     console.print("")

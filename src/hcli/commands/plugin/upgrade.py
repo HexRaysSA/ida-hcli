@@ -173,8 +173,8 @@ def upgrade_plugin(ctx, plugin: str, no_build_isolation: bool) -> None:
 
         render_install_result(result, is_upgrade=True)
 
-    except MissingCurrentInstallationDirectory:
-        explain_missing_current_installation_directory(console)
+    except MissingCurrentInstallationDirectory as e:
+        explain_missing_current_installation_directory(console, e)
         raise click.Abort()
 
     except FailedToDetectIDAVersion:

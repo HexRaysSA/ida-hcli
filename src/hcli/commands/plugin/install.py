@@ -512,8 +512,8 @@ def install_plugin(
 
         render_install_result(result, editable=editable, is_upgrade=is_upgrade)
 
-    except MissingCurrentInstallationDirectory:
-        explain_missing_current_installation_directory(console)
+    except MissingCurrentInstallationDirectory as e:
+        explain_missing_current_installation_directory(console, e)
         raise click.Abort()
 
     except FailedToDetectIDAVersion:

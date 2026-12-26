@@ -23,6 +23,8 @@
 - `hcli plugin search NAME` shows one plugin when more than one repository lists it with the same host
 - When hcli cannot run `idat` to detect IDA's Python interpreter, the error shows the fatal error that `idat` reported, such as a missing license, instead of "could not find expected lines in log output"
 - hcli prints an error trace only for an unexpected error, and prints it once instead of twice. Set `HCLI_DEBUG=1` to see the trace of any error
+- `hcli plugin list` and `hcli plugin status` list the installed plugins when hcli finds no IDA installation, such as when `ida-install-dir` in `ida-config.json` no longer exists. They print a warning and skip the upgrade check
+- When `ida-install-dir` in `ida-config.json` does not exist, the error gives this reason and the path
 
 ## [0.30.0] - 2026-12-15
 
