@@ -9,7 +9,6 @@ import re
 import shutil
 import struct
 import subprocess
-import sys
 import tempfile
 from dataclasses import dataclass
 from functools import total_ordering
@@ -32,7 +31,7 @@ from hcli.lib.ida.running import (
 )
 from hcli.lib.ida.version import parse_version_from_ida_binary
 from hcli.lib.util.io import NoSpaceError, check_free_space, get_hcli_display_command, get_os
-from hcli.lib.venv import PARENT_PYTHON_ENV_VARS, get_path_without_hcli_environment, resolve_user_virtual_env
+from hcli.lib.venv import PARENT_PYTHON_ENV_VARS, get_path_without_uv_cache_envs, resolve_user_virtual_env
 
 logger = logging.getLogger(__name__)
 
@@ -1336,8 +1335,8 @@ def _clean_env_for_idat() -> dict[str, str]:
         env.pop(key, None)
 
     # IDAPython 9.6 searches PATH for python3 when no Python is configured,
-    # so idat must see the user's PATH, without the environment that runs HCLI.
-    path = get_path_without_hcli_environment(env.pop("PATH", ""), Path(sys.prefix))
+    # so idat must see the user's PATH, without the temporary environments of uv.
+    path = get_path_without_uv_cache_envs(env.pop("PATH", ""))
     if path:
         env["PATH"] = path
 

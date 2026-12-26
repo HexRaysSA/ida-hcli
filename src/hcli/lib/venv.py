@@ -362,28 +362,21 @@ def find_candidate_virtual_envs() -> list[VenvCandidate]:
     return candidates
 
 
-def get_path_without_hcli_environment(path: str, hcli_prefix: Path) -> str:
-    """Get a PATH value without the scripts directories of HCLI's own virtualenv and of uv cache environments.
+def get_path_without_uv_cache_envs(path: str) -> str:
+    """Get a PATH value without the scripts directories of uv cache environments.
 
-    `uv run` and `uvx` put HCLI's environment first on PATH. A child process
-    that runs the first `python3` on PATH, such as IDAPython 9.6 when no Python
-    is configured, then gets HCLI's interpreter instead of the one that it gets
-    when the user starts it from a shell.
+    `uvx` and `uv run --with` put a temporary environment first on PATH. A child
+    process that runs the first `python3` on PATH, such as IDAPython 9.6 when no
+    Python is configured, then gets that environment's interpreter instead of the
+    one that it gets when the user starts it from a shell.
     """
-    own_prefix = hcli_prefix.resolve()
-
     kept: list[str] = []
     for entry in path.split(os.pathsep):
         if not entry:
             continue
 
-        entry_path = Path(entry)
-        venv_root = entry_path.parent
-        if (
-            entry_path.name in ("bin", "Scripts")
-            and (venv_root / "pyvenv.cfg").is_file()
-            and (venv_root.resolve() == own_prefix or is_uv_cache_virtual_env(venv_root))
-        ):
+        venv_root = Path(entry).parent
+        if (venv_root / "pyvenv.cfg").is_file() and is_uv_cache_virtual_env(venv_root):
             continue
 
         kept.append(entry)

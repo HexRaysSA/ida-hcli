@@ -10,7 +10,7 @@ from hcli.lib.venv import (
     PythonVersion,
     find_candidate_virtual_envs,
     find_virtual_env_python,
-    get_path_without_hcli_environment,
+    get_path_without_uv_cache_envs,
     is_uv_cache_virtual_env,
     probe_python_version_info,
     read_virtual_env_version,
@@ -95,9 +95,10 @@ def test_find_candidates_reports_other_venvs_on_path_once(tmp_path, monkeypatch)
     assert candidates[0].source == "PATH"
 
 
-def test_path_without_hcli_environment_keeps_the_users_entries(tmp_path):
+def test_path_without_uv_cache_envs_keeps_the_users_entries(tmp_path, monkeypatch):
     own_venv = tmp_path / "hcli-venv"
     _write_pyvenv_cfg(own_venv, "home = /usr/bin\n")
+    monkeypatch.setattr("sys.prefix", str(own_venv))
 
     overlay_venv = tmp_path / "overlay"
     _write_pyvenv_cfg(overlay_venv, "home = /usr/bin\nextends-environment = /elsewhere\n")
@@ -112,8 +113,8 @@ def test_path_without_hcli_environment_keeps_the_users_entries(tmp_path):
         [str(own_venv / "bin"), str(overlay_venv / "bin"), "", str(user_venv / "bin"), str(plain_bin)]
     )
 
-    assert get_path_without_hcli_environment(path, own_venv) == os.pathsep.join(
-        [str(user_venv / "bin"), str(plain_bin)]
+    assert get_path_without_uv_cache_envs(path) == os.pathsep.join(
+        [str(own_venv / "bin"), str(user_venv / "bin"), str(plain_bin)]
     )
 
 
