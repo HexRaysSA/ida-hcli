@@ -76,10 +76,12 @@ def _prepare_isolated_idausr_for_python_detection(source_idausr: Path, target_id
     target_idausr.mkdir()
     (target_idausr / "cfg").mkdir()
 
-    ida_reg = source_idausr / "ida.reg"
-    if not ida_reg.exists():
-        pytest.skip("Current IDAUSR does not contain ida.reg")
-    (target_idausr / "ida.reg").write_bytes(ida_reg.read_bytes())
+    # on Windows, these settings are in the registry
+    if os.name != "nt":
+        ida_reg = source_idausr / "ida.reg"
+        if not ida_reg.exists():
+            pytest.skip("Current IDAUSR does not contain ida.reg")
+        (target_idausr / "ida.reg").write_bytes(ida_reg.read_bytes())
 
     for license_file in source_idausr.glob("*.hexlic"):
         (target_idausr / license_file.name).write_bytes(license_file.read_bytes())
